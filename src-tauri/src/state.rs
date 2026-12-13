@@ -41,6 +41,17 @@ const RECENT_LEN: usize = 5;
 /// Runs the engine until the process exits.
 pub async fn run(shared: Arc<Shared>) {
     let mut engine = Engine::new(shared);
+    // The client version lives in the static assets, and Riot answers `404` to
+    // remote reads made with the fallback version. Wait for the asset fetch (a
+    // fresh install or a schema bump has nothing cached) before the first poll:
+    // otherwise the very first profile refresh fails and the dashboard shows an
+    // error until the next scheduled retry.
+    for _ in 0..50 {
+        if !engine.shared.client_version().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     loop {
         let delay = engine.tick().await;
         tokio::time::sleep(delay).await;
@@ -57,6 +68,11 @@ struct Engine {
     stats_job: Option<JoinHandle<()>>,
     profile_job: Option<JoinHandle<()>>,
     profile_bootstrapped: bool,
+    /// Mode learned from an explicit `queueID` (agent select) together with the
+    /// match it belongs to. Core-game payloads carry only a `ModeID` blueprint,
+    /// where `Bomb` is both competitive and unrated, so the queue from agent
+    /// select is authoritative for the rest of that match.
+    match_mode: Option<(String, crate::modes::ModeInfo)>,
 }
 
 struct MatchCtx {
@@ -83,6 +99,7 @@ impl Engine {
             stats_job: None,
             profile_job: None,
             profile_bootstrapped: false,
+            match_mode: None,
         }
     }
 
@@ -395,8 +412,20 @@ impl Engine {
         }
 
         // The lobby payload is also where the mode comes from: `queueID` for
-        // everything current, `gameMode` for the older shapes.
-        let mode = crate::modes::detect(&value);
+        // everything current, `gameMode`/`ModeID` for the older and in-match
+        // shapes. Only an explicit queue id is authoritative: a core-game
+        // payload reports `Bomb` for both competitive and unrated, so the mode
+        // learned during agent select wins for the rest of the match.
+        let detected = crate::modes::detect(&value);
+        let mode = if crate::modes::queue_of(&value).is_empty() {
+            match self.match_mode.as_ref() {
+                Some((id, stored)) if *id == match_id => stored.clone(),
+                _ => detected,
+            }
+        } else {
+            self.match_mode = Some((match_id.clone(), detected.clone()));
+            detected
+        };
         // Logs a registry gap once per queue id, not once per poll.
         self.shared.note_mode(&mode);
         self.shared.publish(|snapshot| {

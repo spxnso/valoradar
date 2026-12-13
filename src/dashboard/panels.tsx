@@ -30,6 +30,8 @@ interface HeroProps {
   name: string;
   region: string;
   fallbackName: string;
+  /** Level from the live roster, used when `/mmr` omits `AccountLevel`. */
+  rosterLevel?: number | null;
 }
 
 /** Own profile hero: large badge, Riot ID, RR, peak and the last-games form. */
@@ -38,6 +40,7 @@ export const HeroCard = memo(function HeroCard({
   name,
   region,
   fallbackName,
+  rosterLevel = null,
 }: HeroProps) {
   const hasProfile = Boolean(profile.puuid);
   const display = hasProfile ? name : fallbackName || "Not signed in";
@@ -60,7 +63,7 @@ export const HeroCard = memo(function HeroCard({
           {display}
         </h1>
         <p className="hero__meta">
-          <span>LEVEL {count(profile.level)}</span>
+          <span>LEVEL {count(profile.level ?? rosterLevel)}</span>
           <span className="dot-sep" />
           <span>PEAK {profile.peakName || DASH}</span>
           <span className="dot-sep" />
@@ -130,7 +133,10 @@ interface TrendProps {
 export const TrendTiles = memo(function TrendTiles({ profile }: TrendProps) {
   const recent = profile.matches.slice(0, 5);
   const wins = recent.filter((match) => match.outcome === "win").length;
-  const form = recent.length > 0 ? `${wins}W–${recent.length - wins}L` : DASH;
+  const losses = recent.filter((match) => match.outcome === "loss").length;
+  // Modes without a win/loss (deathmatch, arena) contribute no result: counting
+  // them as losses printed "0W–5L" for five undecided games.
+  const form = wins + losses > 0 ? `${wins}W–${losses}L` : DASH;
   const rrTotal = recent.reduce((sum, match) => sum + (match.rrDelta ?? 0), 0);
   const rrKnown = recent.some((match) => match.rrDelta !== null);
   // The tile values are pooled over exactly the five rows underneath them, so

@@ -165,6 +165,11 @@ export function Dashboard() {
   );
 
   const gameData = useGameData();
+  // `/mmr` stopped carrying `AccountLevel`; the lobby payload still has it.
+  const selfLevel = useMemo(() => {
+    const self = snapshot.roster.find((player) => player.isSelf);
+    return self && self.level ? self.level : null;
+  }, [snapshot.roster]);
   const mapRoll = useMemo(
     () => rollMaps(profile.matches, gameData),
     [profile.matches, gameData],
@@ -290,6 +295,7 @@ export function Dashboard() {
               name={name}
               region={settings.region}
               fallbackName={snapshot.selfName}
+              rosterLevel={selfLevel}
             />
             <TrendTiles profile={profile} />
             <RrGraph profile={profile} />

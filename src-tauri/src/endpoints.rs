@@ -182,7 +182,11 @@ pub mod path {
     /// Latest Valorant client version.
     pub const VERSION: &str = "/v1/version";
     /// Playable agents with icons.
-    pub const AGENTS: &str = "/v1/agents?isPlayableCharacter=true";
+    /// Every agent entry, deliberately **including** the non-playable clones
+    /// Riot adds for modes like Ability Draft Arena: a live match reports those
+    /// ids as `characterId`, and filtering them out left the agent column
+    /// blank (`?`) for every player in the lobby.
+    pub const AGENTS: &str = "/v1/agents";
     /// Maps by uuid.
     pub const MAPS: &str = "/v1/maps";
     /// Competitive tier ladder.

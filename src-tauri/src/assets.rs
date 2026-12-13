@@ -21,7 +21,11 @@ use crate::util::{json_i64, json_path, json_str, read_json_file, unix_now, write
 /// How long the on-disk asset cache stays authoritative.
 pub const ASSET_TTL_SECS: i64 = 24 * 60 * 60;
 /// Cache schema; bump when the shape changes.
-const SCHEMA: u32 = 1;
+///
+/// v2: the agent table now stores **every** entry from `/v1/agents`, including
+/// the non-playable clones (Ability Draft Arena reports one as `characterId`).
+/// A v1 file holds only playable agents, so it is discarded rather than reused.
+const SCHEMA: u32 = 2;
 
 /// One playable agent.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -487,6 +491,29 @@ mod tests {
         // http:// is upgraded so the CSP can stay https-only.
         assert_eq!(agents["a1"].icon, "https://media/x.png");
         assert_eq!(agents["a2"].icon, "");
+    }
+
+    #[test]
+    fn non_playable_agent_clones_still_resolve() {
+        // Ability Draft Arena reports the non-playable KAY/O clone
+        // (`773f0c78…`) as `characterId`; the playable entry has a different
+        // uuid, so both have to be in the table for the icon to render.
+        let payload: Value = serde_json::from_str(
+            r#"{"data":[
+                {"uuid":"601dbbe7-43ce-be57-2a40-4abd24953621","displayName":"KAY/O",
+                 "isPlayableCharacter":true,"displayIconSmall":"http://x/kayo.png"},
+                {"uuid":"773f0c78-4486-752b-68ef-4585d7f4b848","displayName":"KAY/O",
+                 "isPlayableCharacter":false,"displayIconSmall":"http://x/kayo-draft.png"}
+            ]}"#,
+        )
+        .expect("fixture");
+        let agents = parse_agents(&payload);
+        assert_eq!(agents.len(), 2);
+        assert_eq!(agents["601dbbe7-43ce-be57-2a40-4abd24953621"].name, "KAY/O");
+        assert_eq!(agents["773f0c78-4486-752b-68ef-4585d7f4b848"].name, "KAY/O");
+        assert!(agents["773f0c78-4486-752b-68ef-4585d7f4b848"]
+            .icon
+            .starts_with("https://"));
     }
 
     #[test]

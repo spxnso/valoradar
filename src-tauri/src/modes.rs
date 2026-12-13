@@ -309,7 +309,12 @@ fn prettify(queue: &str) -> String {
 /// unambiguously (deathmatch, range, …). Everything else keeps its `queueID`.
 fn queue_from_game_mode(raw: &str) -> Option<&'static str> {
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("deathmatch") && lower.contains("team") {
+    if lower.contains("hurm") {
+        // Team deathmatch ships as `HURMGameMode`; it never contains "deathmatch".
+        Some("hurm")
+    } else if lower.contains("gungame") {
+        Some("escalation")
+    } else if lower.contains("deathmatch") && lower.contains("team") {
         Some("hurm")
     } else if lower.contains("deathmatch") {
         Some("deathmatch")
@@ -359,6 +364,11 @@ pub fn game_mode_of(value: &Value) -> String {
         &["matchInfo", "gameMode"][..],
         &["GameMode"][..],
         &["gameMode"][..],
+        // Core-game responses carry no queue id at all: only `ModeID`, e.g.
+        // `/Game/GameModes/HURM/HURMGameMode.HURMGameMode_C`.
+        &["ModeID"][..],
+        &["ModeId"][..],
+        &["modeId"][..],
     ];
     for path in candidates {
         if let Some(mode) = super::util::json_path(value, path)
@@ -525,6 +535,37 @@ mod tests {
         let info = detect(&json!({"QueueID": "custom", "IsRanked": true}));
         assert!(info.ranked);
         assert_eq!(info.columns.first(), Some(&StatColumn::Rr));
+    }
+
+    #[test]
+    fn core_game_mode_id_resolves_the_queue() {
+        // A real core-game response has no `queueID` at all, only `ModeID`.
+        let hurm = detect(&json!({
+            "MatchID": "m",
+            "ModeID": "/Game/GameModes/HURM/HURMGameMode.HURMGameMode_C"
+        }));
+        assert_eq!(hurm.queue, "hurm");
+        assert!(hurm.known && hurm.team_based && !hurm.ranked);
+
+        let dm = detect(
+            &json!({"ModeID": "/Game/GameModes/Deathmatch/DeathmatchGameMode.DeathmatchGameMode_C"}),
+        );
+        assert_eq!(dm.queue, "deathmatch");
+        assert!(!dm.team_based);
+
+        // `Bomb` covers both ranked and unranked, which is exactly why the
+        // engine prefers the queue learned during agent select.
+        let bomb = detect(&json!({"ModeID": "/Game/GameModes/Bomb/BombGameMode.BombGameMode_C"}));
+        assert_eq!(bomb.queue, "unrated");
+        assert!(
+            queue_of(&json!({"ModeID": "/Game/GameModes/Bomb/BombGameMode.BombGameMode_C"}))
+                .is_empty()
+        );
+
+        let gauntlet = detect(
+            &json!({"ModeID": "/Game/GameModes/Gauntlet/GauntletGameMode.GauntletGameMode_C"}),
+        );
+        assert_eq!(gauntlet.queue, "gauntlet");
     }
 
     #[test]

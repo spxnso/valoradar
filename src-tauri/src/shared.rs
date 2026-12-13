@@ -449,7 +449,9 @@ impl Shared {
     /// after picking a queue), so a registry gap shows up in the log whichever
     /// build it appears in — without one `eprintln!` per poll.
     pub fn note_mode(&self, mode: &crate::modes::ModeInfo) {
-        if mode.known || read(&self.snapshot).game_mode.queue == mode.queue {
+        // An empty queue means "no signal yet", not a registry gap.
+        if mode.known || mode.queue.is_empty() || read(&self.snapshot).game_mode.queue == mode.queue
+        {
             return;
         }
         eprintln!(

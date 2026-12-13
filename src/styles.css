@@ -1431,11 +1431,7 @@ body {
 .table--compact .table__head,
 .table--compact .table__row {
   grid-template-columns:
-    54px minmax(0, 1.3fr) minmax(0, 0.9fr) 58px 84px 48px 48px;
-}
-
-.table--compact .col-hs {
-  display: none;
+    54px minmax(0, 1.3fr) minmax(104px, 0.9fr) 58px 84px 48px 50px 48px;
 }
 
 /* --------------------------------------------------------------- states */

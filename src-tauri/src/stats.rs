@@ -436,22 +436,35 @@ pub fn parse_match_details(value: &Value, puuid: &str) -> Option<MatchDetail> {
     };
     let shots_known = shots_known || headshots + bodyshots + legshots > 0;
 
-    let team = Team::parse(json_str(entry, "teamId").as_deref());
+    let team_id = json_str(entry, "teamId").unwrap_or_default();
+    let team = Team::parse(Some(team_id.as_str()));
     let team_count = value
         .get("teams")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
-    // Two teams means a normal round-based result; the free-for-all modes report
-    // eight one-player teams (arena) or none at all (deathmatch).
+    // Two teams means a normal round-based result. Arena-style modes seat more
+    // (Ability Draft Arena fields eight teams of two); those still flag the
+    // winning team with `won`, so the result is readable as long as one team has
+    // it. A payload with no teams at all (deathmatch) stays undecided.
     let (outcome, rounds_won, rounds_lost) = if team_count == 2 && mode.team_based {
         let (won, own, other) = team_score(value, team);
         let outcome = if won { Outcome::Win } else { Outcome::Loss };
         (outcome, own, other)
+    } else if team_count > 2 {
+        multi_team_result(value, &team_id)
+            .map(|(outcome, own)| (outcome, own, 0))
+            .unwrap_or((Outcome::None, 0, 0))
     } else {
         (Outcome::None, 0, 0)
     };
+    // The large modes score in rounds won, not in a 13-x series: print the
+    // number the payload actually reports instead of inventing a second half.
     let score = if outcome.is_decided() {
-        format!("{rounds_won}-{rounds_lost}")
+        if rounds_lost > 0 {
+            format!("{rounds_won}-{rounds_lost}")
+        } else {
+            rounds_won.to_string()
+        }
     } else {
         String::new()
     };
@@ -476,6 +489,38 @@ pub fn parse_match_details(value: &Value, puuid: &str) -> Option<MatchDetail> {
         score,
         ranked: mode.ranked,
     })
+}
+
+/// Result of an arena-style payload: many teams, exactly one marked `won`.
+///
+/// Returns `None` when the payload marks no winner (a mode that has no
+/// win condition) so the row keeps its dash instead of guessing a loss.
+fn multi_team_result(value: &Value, own_team: &str) -> Option<(Outcome, u32)> {
+    let teams = value.get("teams").and_then(Value::as_array)?;
+    if own_team.is_empty() {
+        return None;
+    }
+    let mut own = None;
+    let mut any_winner = false;
+    for entry in teams {
+        let won = entry.get("won").and_then(Value::as_bool).unwrap_or(false);
+        any_winner |= won;
+        // Compare the raw ids: in an arena every `Team_N` collapses to
+        // `Team::Other`, so the enum cannot tell my side from the other seven.
+        if json_str(entry, "teamId").is_some_and(|id| id == own_team) {
+            let rounds = json_i64(entry, "roundsWon")
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or_default();
+            own = Some((won, rounds));
+        }
+    }
+    let (won, rounds) = own?;
+    if !any_winner {
+        return None;
+    }
+    // `won` is per team: the winner is the one carrying the flag, everyone else
+    // lost the round the arena ended on.
+    Some((if won { Outcome::Win } else { Outcome::Loss }, rounds))
 }
 
 fn team_score(value: &Value, team: Team) -> (bool, u32, u32) {
@@ -536,6 +581,7 @@ pub fn estimated_rr(value: &Value) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     const MMR: &str = r#"{
       "Subject": "p1",
@@ -743,6 +789,55 @@ mod tests {
         assert_eq!(detail.score, "");
         assert_eq!((detail.headshots, detail.bodyshots), (3, 1));
         assert_eq!(detail.hs_pct(), Some(75.0));
+    }
+
+    #[test]
+    fn arena_payload_with_a_flagged_winner_reports_result_and_score() {
+        // Captured from a live Ability Draft Arena (Gauntlet) match: eight teams
+        // of two, exactly one marked `won`, and an agent id that only exists as a
+        // non-playable clone in the static data.
+        let payload = json!({
+          "matchInfo": {"matchId": "m1", "mapId": "/Game/Maps/AbilityDraft/AbilityDraft",
+                         "queueID": "abilitydraftarena", "gameStartMillis": 1_797_185_293_703i64},
+          "players": [
+            {"subject": "me", "teamId": "Team_6", "characterId": "773f0c78-4486-752b-68ef-4585d7f4b848",
+             "stats": {"kills": 13, "deaths": 4, "assists": 3, "score": 3562}}
+          ],
+          "teams": [
+            {"teamId": "Team_1", "won": false, "roundsWon": 6},
+            {"teamId": "Team_2", "won": false, "roundsWon": 8},
+            {"teamId": "Team_6", "won": true, "roundsWon": 12},
+            {"teamId": "Team_7", "won": false, "roundsWon": 0}
+          ],
+          "roundResults": []
+        });
+        let detail = parse_match_details(&payload, "me").expect("detail");
+        assert_eq!(detail.outcome, Outcome::Win);
+        assert_eq!(
+            detail.score, "12",
+            "rounds won, not an invented 13-x series"
+        );
+        assert_eq!(detail.agent, "773f0c78-4486-752b-68ef-4585d7f4b848");
+    }
+
+    #[test]
+    fn arena_payload_without_a_winner_stays_undecided() {
+        // A mode that ranks without a winner flag: four teams, nobody `won`,
+        // exactly what the older arena payloads looked like.
+        let payload = json!({
+          "matchInfo": {"matchId": "m2", "queueID": "abilitydraftarena"},
+          "players": [{"subject": "me", "teamId": "Team_2", "characterId": "x"}],
+          "teams": [
+            {"teamId": "Team_1", "numPoints": 40},
+            {"teamId": "Team_2", "numPoints": 38},
+            {"teamId": "Team_3", "numPoints": 30},
+            {"teamId": "Team_4", "numPoints": 12}
+          ],
+          "roundResults": []
+        });
+        let detail = parse_match_details(&payload, "me").expect("detail");
+        assert_eq!(detail.outcome, Outcome::None);
+        assert_eq!(detail.score, "");
     }
 
     #[test]

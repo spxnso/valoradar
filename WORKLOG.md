@@ -492,3 +492,32 @@ reading code, and each one is fixed in this chunk.
   automated test can synthesise a global Tab press without sending input to the
   desktop. Needs one human keypress in a real match.
 * **Party markers in the overlay** (still dashboard-only): 320 px is the budget.
+
+## Chunk 6 — real Gauntlet (Ability Draft Arena) data
+
+Reported against a live match: *"the agent doesn't show up (icon should be
+KAY/O), score does not show up, same goes for Result and RR."* Every claim was
+reproduced against the real payloads (`/tmp` copies of `matchhistory.json` and
+the match-details response) before touching code.
+
+| Symptom | Root cause (verified) | Fix |
+|---|---|---|
+| Agent cell empty in a Gauntlet match | Ability Draft Arena hands out **clones**: the response carried `characterId 773f0c78-…`, a non-playable KAY/O duplicate (`isPlayableCharacter:false`; the playable KAY/O is `601dbbe7-…`). The asset fetch used `/v1/agents?isPlayableCharacter=true`, so the clone was simply not in the table | `endpoints::AGENTS` fetches **all** entries, playable or not; `assets` schema bumped to 2 so stale files (which lack the clones) are rebuilt on first launch |
+| Result and score empty | Gauntlet is **8 teams of two** (`Team_1…Team_8`), one flagging `won:true`, each with `roundsWon`. The parser bailed out of anything that was not exactly two teams → no winner, no score | `stats::multi_team_result` compares the raw `teamId` strings (the `Team` enum collapses strangers into `Other`) and reads `won` / `roundsWon` from the player's own entry; the two-team path is untouched |
+| RR always a dash | correct behaviour: `abilitydraftarena` has no ranked ladder, and `competitiveupdates` has no entry for those games. A dash, never a `0` | kept the dash; the RR column is only rendered for ranked queues |
+| Queue shown as `unknown` for a core-game payload | core-game reports `ModeID` (`Bomb`) — competitive *and* unrated share it — and only agent select carries `queueID` | `modes` also reads `ModeID`/`ModeId`/`modeId`; `Engine.match_mode` remembers the explicit `queueID` from agent select for the rest of the match |
+| First refresh after a cold start returned 404 for `/mmr/v1/players/{puuid}` | the static assets were being reloaded, so `client_version` was still empty when the first remote read went out; Riot rejects the fallback version with 404 | startup waits (≤5 s) for a resolved client version before the first poll; the assets cache is written with the version |
+| `LEVEL –` on the hero | the profile payload has no level; the roster entry does | `HeroCard` falls back to `rosterLevel` from the current match |
+| Match history hid `HS%` and the agent name | the dashboard table used the `compact` variant, which dropped the whole HS column and squeezed the agent name to 28 px | compact now keeps every column (HS included) with a 104 px minimum agent track |
+
+### Verification
+
+* `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test` → **151 passing**; `pnpm exec tsc --noEmit`; `pnpm build`
+  (87.5 kB gzip); release build + NSIS installer.
+* Live, prod mode, real account: match history renders `GAUNTLET / ABILITY
+  DRAFT ARENA`, agent `KAY/O` with its portrait, scores `12 · 10 · 10 · 8 · 6 · 9`,
+  K/D/A and **HS% 21 / 17 / 13 / 20 / 24 / 13** (previously all `0`), RR a dash.
+* `--mock` with `VALORADAR_MOCK_QUEUE=abilitydraftarena VALORADAR_MOCK_HOLD=1`:
+  overlay header reads `Ability Draft Arena · IN MATCH`, eight rows with agent
+  icons and K/D · HS%; the current-match page lists the same eight players.

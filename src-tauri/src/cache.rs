@@ -20,9 +20,10 @@ use crate::util::{read_json_file, write_json_file};
 /// Cache file schema; bump when the shape changes.
 ///
 /// v2: `RankInfo` gained `rr_known` / `delta_known` / `queue` and `MatchRow`
-/// gained nullable `hs_pct` / `rr_delta` plus `map_id` / `agent_id`. Old files
-/// are dropped instead of half-migrated: the cache is a convenience, and a
-/// stale entry must never resurface a `0` the UI would show as a real number.
+/// gained nullable `hs_pct` / `rr_delta` plus `map_id` / `agent_id`.
+/// Old files are dropped instead of half-migrated: the cache is a convenience,
+/// and a stale entry must never resurface a `0` the UI would show as a real
+/// number — or a blank agent the payload actually named.
 const SCHEMA: u32 = 2;
 /// Rank data stays valid for two hours.
 pub const RANK_TTL_SECS: i64 = 2 * 60 * 60;
