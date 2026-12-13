@@ -559,7 +559,12 @@ async fn fill_one(input: StatsInput, puuid: String) {
 
     if needs_recent && shared.generation() == input.generation {
         if let Some(recent) = fetch_recent(&shared, &input, &puuid).await {
-            shared.cache.put_recent(&puuid, recent, unix_now());
+            // An empty aggregate means the history lookup failed or the player
+            // has no detail records yet; caching it for six hours would pin the
+            // row to dashes, so only real results are persisted.
+            if !recent.is_empty() {
+                shared.cache.put_recent(&puuid, recent, unix_now());
+            }
             shared.rebuild_roster();
         }
     }
@@ -586,9 +591,10 @@ async fn fetch_recent(
             return None;
         }
         let path = endpoints::path::match_details(match_id);
+        // Match details live on the player-data host, not the game-state host.
         if let Ok(value) = shared
             .http
-            .glz_get::<Value>(&input.region, &path, &input.auth)
+            .pd_get::<Value>(&input.region, &path, &input.auth)
             .await
         {
             if let Some(detail) = stats::parse_match_details(&value, puuid) {

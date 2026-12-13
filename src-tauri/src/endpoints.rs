@@ -166,7 +166,9 @@ pub mod path {
 
     /// Last N match ids for a PUUID.
     pub fn match_history(puuid: &str, count: usize) -> String {
-        format!("/match-history/v1/players/{puuid}?startIndex=0&endIndex={count}")
+        // Riot serves match history under `/history/`; the older `/players/`
+        // form answers 404 RESOURCE_NOT_FOUND.
+        format!("/match-history/v1/history/{puuid}?startIndex=0&endIndex={count}")
     }
 
     /// Full detail (K/D/A, HS%) for one match.
@@ -277,7 +279,7 @@ mod tests {
         );
         assert_eq!(
             path::match_history("abc", 5),
-            "/match-history/v1/players/abc?startIndex=0&endIndex=5"
+            "/match-history/v1/history/abc?startIndex=0&endIndex=5"
         );
         for p in [
             path::CHAT_SESSION,

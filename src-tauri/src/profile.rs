@@ -138,7 +138,8 @@ async fn refresh_inner(shared: &Arc<Shared>) -> Result<()> {
     let mut details: Vec<MatchDetail> = Vec::with_capacity(ids.len());
     for (match_id, _) in ids.iter().take(HISTORY_LEN) {
         let path = endpoints::path::match_details(match_id);
-        match shared.http.glz_get::<Value>(&region, &path, &auth).await {
+        // Match details are served by the player-data host.
+        match shared.http.pd_get::<Value>(&region, &path, &auth).await {
             Ok(value) => {
                 if let Some(detail) = stats::parse_match_details(&value, &puuid) {
                     details.push(detail);

@@ -106,7 +106,7 @@ Valorant client
         │   /name-service/v2/players      -> Riot IDs for the lobby (one POST)
         │   /mmr/v1/players/{puuid}       -> tier, RR, level, peak
         │   /mmr/v1/players/{puuid}/competitiveupdates?size=20 -> RR graph
-        │   /match-history/v1/players/{puuid}                  -> match ids
+        │   /match-history/v1/history/{puuid}?startIndex=0&endIndex=5 -> match ids
         ▼
   https://valorant-api.com  (no key)  version, agents, tiers, maps  (cached 24h)
 ```

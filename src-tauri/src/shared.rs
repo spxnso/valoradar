@@ -711,7 +711,13 @@ fn build_view(
     let agent = assets.agent(&player.agent);
     let tier = rank.as_ref().map(|info| info.tier).unwrap_or_default();
     let tier_asset = assets.tier(tier);
-    let level = rank.as_ref().map(|info| info.level).unwrap_or(player.level);
+    // The MMR payload no longer carries `AccountLevel`; the level in the match
+    // payload does. Keep the roster value unless MMR reports a real one.
+    let level = rank
+        .as_ref()
+        .map(|info| info.level)
+        .filter(|level| *level > 0)
+        .unwrap_or(player.level);
     let known = rank.is_some();
     let recent = recent.unwrap_or_default();
     PlayerView {
@@ -840,6 +846,24 @@ mod tests {
         assert!(view.rank_name.is_empty());
         assert_eq!(view.level, 5, "falls back to the roster level");
         assert_eq!(view.kd, 0.0);
+    }
+
+    #[test]
+    fn player_view_falls_back_to_the_roster_level() {
+        // Riot stopped returning `AccountLevel` from `/mmr`, so a rank without a
+        // level must not blank out the level the match payload carried.
+        let assets = Assets::default();
+        let rank = RankInfo {
+            tier: 16,
+            rr: 42,
+            delta: 0,
+            peak: 16,
+            wins: 3,
+            level: 0,
+        };
+        let view = build_view(&player("p", false), Some(rank), None, &assets, "other");
+        assert_eq!(view.level, 5, "roster level kept when MMR has none");
+        assert_eq!(view.rank_tier, 16);
     }
 
     #[test]

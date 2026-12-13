@@ -309,7 +309,7 @@ mod tests {
         assert_eq!(path_label("/pregame/v1/players/x"), "/pregame");
         assert_eq!(path_label("/core-game/v1/matches/m"), "/core-game");
         assert_eq!(path_label("/mmr/v1/players/x"), "/mmr");
-        assert_eq!(path_label("/match-history/v1/players/x"), "/match-history");
+        assert_eq!(path_label("/match-history/v1/history/x"), "/match-history");
         assert_eq!(path_label("/match-details/v1/matches/m"), "/match-details");
         assert_eq!(path_label("/name-service/v2/players"), "/name-service");
         assert_eq!(path_label("/chat/v1/session"), "/chat");

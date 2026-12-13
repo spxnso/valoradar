@@ -55,8 +55,16 @@ impl CachedPlayer {
     }
 
     /// True when the recent-performance block is usable at `now`.
+    ///
+    /// A zero-match aggregate is never usable: it means the history lookup came
+    /// back empty (an endpoint change, a transient error, or a player with no
+    /// detail records yet), and treating it as fresh would pin the row to dashes
+    /// for the whole TTL.
     pub fn recent_fresh(&self, now: i64) -> bool {
-        self.recent.is_some() && now.saturating_sub(self.recent_at) < RECENT_TTL_SECS
+        self.recent
+            .as_ref()
+            .is_some_and(|recent| !recent.is_empty())
+            && now.saturating_sub(self.recent_at) < RECENT_TTL_SECS
     }
 
     /// Account level, 0 when unknown.
@@ -287,6 +295,17 @@ mod tests {
             .is_none());
 
         assert!(cache.get("unknown").is_none());
+    }
+
+    #[test]
+    fn empty_recent_aggregate_is_not_treated_as_fresh() {
+        let now = unix_now();
+        let cache = Cache::load(temp_path("empty-recent"));
+        cache.put_recent("p1", RecentStats::default(), now);
+        assert!(
+            cache.fresh_recent("p1", now).is_none(),
+            "a zero-match aggregate must be retried, not cached for six hours"
+        );
     }
 
     #[test]

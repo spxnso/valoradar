@@ -3,7 +3,7 @@
 //! Sources (all read-only):
 //! * `pd /mmr/v1/players/{puuid}` - tier, RR, account level, season peak.
 //! * `pd /mmr/v1/players/{puuid}/competitiveupdates?size=N` - RR per match.
-//! * `pd /match-history/v1/players/{puuid}?startIndex=0&endIndex=N` - match ids.
+//! * `pd /match-history/v1/history/{puuid}?startIndex=0&endIndex=N` - match ids.
 //! * `glz /match-details/v1/matches/{id}` - K/D/A, HS%, round score.
 //!
 //! Every parser takes untrusted JSON and returns data or `None`; none of them
@@ -224,7 +224,7 @@ pub fn parse_rr_history(value: &Value) -> Vec<RrPoint> {
         .collect()
 }
 
-/// Parses `/match-history/v1/players/{puuid}` into match ids plus start times.
+/// Parses `/match-history/v1/history/{puuid}` into match ids plus start times.
 pub fn parse_match_history(value: &Value) -> Vec<(String, i64)> {
     let Some(history) = value.get("History").and_then(Value::as_array) else {
         return Vec::new();
