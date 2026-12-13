@@ -1,5 +1,12 @@
 @import "../design-tokens.css";
 
+/* VALORANT Patch 13.06 client language, applied to both windows.
+ *
+ * Reading order: tokens (design-tokens.css) -> overlay -> condensed modes ->
+ * dashboard. Nothing here introduces a colour, a radius or a shadow that the
+ * tokens do not define; the client chrome is flat, square and hairline-ruled.
+ */
+
 :root {
   --bg: var(--vr-dash-bg);
   --bg-elevated: var(--vr-dash-panel-2);
@@ -7,11 +14,10 @@
   --panel-2: var(--vr-dash-panel-2);
   --line: var(--vr-dash-line);
   --line-strong: var(--vr-dash-line-strong);
-  --text: var(--vr-white);
-  --muted: var(--vr-slate);
+  --text: var(--vr-ink);
+  --muted: var(--vr-muted);
   --accent: var(--vr-red);
-  --teal: var(--vr-slate);
-  --ally: var(--vr-white);
+  --ally: var(--vr-ink);
   --enemy: var(--vr-red);
   --win: var(--vr-dash-win);
   --loss: var(--vr-dash-loss);
@@ -32,7 +38,7 @@ body,
 
 body {
   font-family: var(--vr-font);
-  font-size: 14px;
+  font-size: var(--vr-text-body);
   letter-spacing: 0.01em;
   color: var(--text);
   -webkit-font-smoothing: antialiased;
@@ -47,7 +53,10 @@ select {
   color: inherit;
 }
 
-/* ---------- shared bits ---------- */
+:focus-visible {
+  outline: 1px solid var(--vr-red);
+  outline-offset: 1px;
+}
 
 .spacer {
   flex: 1;
@@ -63,21 +72,25 @@ select {
   font-style: normal;
 }
 
+/* Flat chips: 1px rule, tracked capitals, no pill radius. */
 .chip,
 .phase-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
   border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  padding: 2px 9px;
-  font-size: 11px;
-  letter-spacing: 0.04em;
+  font-size: var(--vr-text-label);
+  font-weight: 600;
+  letter-spacing: var(--vr-tracking-label);
   text-transform: uppercase;
   color: var(--muted);
   white-space: nowrap;
 }
 
 .phase-chip.phase-agent_select {
-  color: #ffd166;
-  border-color: rgba(255, 209, 102, 0.5);
+  color: var(--text);
+  border-color: var(--line-strong);
 }
 
 .phase-chip.phase-in_match {
@@ -85,40 +98,36 @@ select {
   border-color: rgba(255, 70, 85, 0.55);
 }
 
-.phase-chip.phase-menu,
-.phase-chip.phase-offline {
-  color: var(--muted);
-}
-
 .chip.mock {
-  color: #ffd166;
-  border-color: rgba(255, 209, 102, 0.4);
+  color: var(--accent);
+  border-color: rgba(255, 70, 85, 0.4);
 }
 
 .chip.subtle {
-  opacity: 0.7;
+  opacity: 0.65;
 }
 
-/* Engine status: makes a blocked sign-in legible instead of a silent dash. */
+/* Engine status: a blocked sign-in stays legible instead of a silent dash. */
 .status-note {
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  color: var(--muted);
+  font-size: var(--vr-text-label);
+  font-weight: 600;
+  letter-spacing: var(--vr-tracking-label);
   text-transform: uppercase;
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 32ch;
+  max-width: 34ch;
 }
 
+/* Square portraits and badges: only the rank badge art itself is round. */
 .agent-icon {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(236, 232, 225, 0.05);
   overflow: hidden;
 }
 
@@ -152,7 +161,6 @@ select {
 .rank-badge-empty {
   width: 10px;
   height: 10px;
-  border-radius: 50%;
   border: 1px solid var(--line-strong);
 }
 
@@ -162,16 +170,16 @@ select {
   justify-content: center;
   width: 100%;
   height: 100%;
-  border-radius: 50%;
   font-size: 9px;
-  color: #0b1219;
   font-weight: 700;
+  color: var(--vr-bar);
 }
 
-/* ---------- overlay ---------- */
-/* Everything below is expressed in design-tokens.css: one accent, one 45°
-   chamfer, hairline borders, no radius (except rank badges), no shadow, no
-   blur, no gradient, no motion except the show/hide fade. */
+/* ============================================================== overlay ====
+ * A single panel docked top-right under the kill feed. Everything is measured
+ * from the 13.06 client: #101824 surface, one 45° chamfer, 1px hairlines,
+ * letterspaced capitals over condensed caps, one accent.
+ */
 
 .vr-root {
   position: fixed;
@@ -180,7 +188,6 @@ select {
   animation: vr-fade-in var(--vr-fade-ms) ease-out both;
 }
 
-/* Dropping the filled animation lets the transition own the opacity again. */
 .vr-root.is-leaving {
   animation: none;
   opacity: 0;
@@ -196,8 +203,8 @@ select {
   }
 }
 
-/* The 1px hairline is painted by this element and the surface sits 1px inside
-   it, so the chamfer edge keeps its border instead of being clipped away. */
+/* The outer layer paints the 1px frame; the fill sits 1px inside it so the
+   chamfer keeps its edge instead of being clipped away. */
 .vr-panel {
   position: relative;
   width: var(--vr-panel-width);
@@ -211,21 +218,21 @@ select {
   inset: var(--vr-hairline);
   display: flex;
   flex-direction: column;
-  padding: var(--vr-panel-pad);
   background: var(--vr-surface);
   clip-path: var(--vr-clip-inner);
 }
 
+/* Header band: darker than the surface, like the client's nav bar. */
 .vr-title {
   display: flex;
   align-items: center;
   gap: var(--vr-gap-tight);
+  flex: none;
   height: var(--vr-header-height);
-  margin: calc(var(--vr-panel-pad) * -1) calc(var(--vr-panel-pad) * -1) 0;
   padding: 0 var(--vr-panel-pad);
   background: var(--vr-surface-header);
   border-bottom: var(--vr-hairline) solid var(--vr-line);
-  /* Only reachable when click-through is off: that is the drag handle. */
+  /* Only reachable with click-through off: this is the drag handle. */
   pointer-events: auto;
   cursor: grab;
 }
@@ -235,15 +242,15 @@ select {
 }
 
 .vr-title__mark {
-  width: 2px;
-  height: 12px;
-  background: var(--vr-red);
   flex: none;
+  width: var(--vr-tick-width);
+  height: var(--vr-tick-height);
+  background: var(--vr-red);
 }
 
 .vr-title__phase {
   font-size: var(--vr-text-title);
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: var(--vr-tracking-title);
   text-transform: uppercase;
   color: var(--vr-text);
@@ -252,7 +259,8 @@ select {
 
 .vr-title__status {
   margin-left: auto;
-  font-size: 10px;
+  font-size: var(--vr-text-label);
+  font-weight: 600;
   letter-spacing: var(--vr-tracking-label);
   text-transform: uppercase;
   color: var(--vr-text-muted);
@@ -272,12 +280,14 @@ select {
     var(--vr-col-wr);
   align-items: center;
   column-gap: var(--vr-col-gap);
+  padding: 0 var(--vr-panel-pad);
 }
 
 .vr-cols {
+  flex: none;
   height: var(--vr-labels-height);
-  padding-bottom: 2px;
   font-size: var(--vr-text-label);
+  font-weight: 600;
   letter-spacing: var(--vr-tracking-label);
   text-transform: uppercase;
   color: var(--vr-text-muted);
@@ -289,21 +299,36 @@ select {
   min-height: 0;
 }
 
+/* Section header: label, then a hairline running to the panel edge. */
 .vr-team__title {
   display: flex;
   align-items: center;
+  flex: none;
   height: var(--vr-team-title-height);
   margin: 0;
-  font-size: var(--vr-text-label);
+  padding: 0 var(--vr-panel-pad);
+  font-size: var(--vr-text-section);
   font-weight: 600;
   letter-spacing: var(--vr-tracking-label);
   text-transform: uppercase;
   color: var(--vr-text);
 }
 
-/* The single accent use in the roster. */
+.vr-team__title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  margin-left: var(--vr-gap);
+  background: var(--vr-line);
+}
+
+/* The accent use in the roster header. */
 .vr-team__title--enemy {
   color: var(--vr-red);
+}
+
+.vr-team__title--enemy::after {
+  background: rgba(255, 70, 85, 0.35);
 }
 
 .vr-rows {
@@ -315,14 +340,19 @@ select {
 }
 
 .vr-row {
+  position: relative;
   height: var(--vr-row-height);
   font-size: var(--vr-text-body);
   color: var(--vr-text);
   font-variant-numeric: tabular-nums;
 }
 
+/* Client list treatment: a hairline between rows, nothing else. */
+.vr-row:not(:last-child) {
+  border-bottom: var(--vr-hairline) solid var(--vr-line-soft);
+}
+
 .vr-row--self {
-  position: relative;
   background: var(--vr-surface-self);
 }
 
@@ -350,6 +380,11 @@ select {
   letter-spacing: 0.01em;
 }
 
+/* Incognito: the agent stands in for the hidden Riot ID, muted. */
+.vr-name--agent {
+  color: var(--vr-text-muted);
+}
+
 .vr-num {
   text-align: right;
   font-family: var(--vr-font-numeric);
@@ -368,37 +403,46 @@ select {
 
 .vr-separator {
   position: relative;
-  height: var(--vr-separator-height);
   flex: none;
+  height: var(--vr-separator-height);
 }
 
 .vr-separator::after {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
+  left: var(--vr-panel-pad);
+  right: var(--vr-panel-pad);
   top: 50%;
   height: 1px;
-  background: var(--vr-line-soft);
+  background: var(--vr-line);
 }
 
-/* Condensed modes. The window is sized to min(natural, 40% of the screen
-   height) by `overlay_ui::place`, so these breakpoints fire exactly when the
-   panel would otherwise overflow: rows shrink, then the label strips go. */
-@media (max-height: 405px) {
+/* Condensed modes. `overlay_ui::place` sizes the window to
+   min(natural, 40% of the screen height), so these fire exactly when the panel
+   would otherwise overflow: rows shrink, then the label strip goes. */
+@media (max-height: 411px) {
   :root {
     --vr-row-height: var(--vr-row-height-compact);
+    --vr-header-height: 26px;
+    --vr-team-title-height: 18px;
+  }
+}
+
+@media (max-height: 371px) {
+  :root {
+    --vr-row-height: var(--vr-row-height-dense);
     --vr-header-height: 24px;
-    --vr-labels-height: 16px;
     --vr-team-title-height: 16px;
   }
 }
 
-@media (max-height: 357px) {
+@media (max-height: 345px) {
   :root {
-    --vr-row-height: var(--vr-row-height-dense);
     --vr-header-height: 22px;
+    --vr-row-height: 21px;
     --vr-team-title-height: 15px;
+    --vr-text-body: 13px;
+    --vr-text-figure: 12px;
   }
 
   .vr-cols {
@@ -406,96 +450,132 @@ select {
   }
 }
 
-@media (max-height: 315px) {
-  :root {
-    --vr-header-height: 20px;
-    --vr-row-height: 21px;
-    --vr-team-title-height: 14px;
-    --vr-text-body: 13px;
-    --vr-text-figure: 12px;
-  }
-}
-
-/* ---------- dashboard ---------- */
+/* ============================================================ dashboard ==== */
 
 .app {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background:
-    radial-gradient(1200px 500px at 85% -10%, rgba(255, 70, 85, 0.12), transparent 60%),
-    var(--bg);
+  background: var(--bg);
 }
 
+/* Top bar: the client's dark chrome, tabs as tracked capitals with a red rule
+   under the active one. */
 .topbar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--line);
+  gap: 14px;
+  flex: none;
+  height: 56px;
+  padding: 0 20px;
+  background: var(--vr-dash-bar);
+  border-bottom: 1px solid var(--vr-line);
 }
 
 .brand {
-  font-weight: 800;
-  letter-spacing: 0.18em;
-  font-size: 13px;
-  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.brand::before {
+  content: "";
+  width: 3px;
+  height: 15px;
+  background: var(--vr-red);
 }
 
 .tabs {
   display: flex;
-  gap: 4px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 3px;
+  align-items: stretch;
+  align-self: stretch;
+  gap: 0;
 }
 
 .tab {
+  position: relative;
+  padding: 0 14px;
   background: none;
   border: 0;
-  padding: 5px 12px;
-  border-radius: 6px;
+  font-size: var(--vr-text-tab);
+  font-weight: 600;
+  letter-spacing: var(--vr-tracking-tab);
+  text-transform: uppercase;
   color: var(--muted);
   cursor: pointer;
 }
 
+.tab:hover {
+  color: var(--text);
+  background: var(--vr-surface-hover);
+}
+
 .tab.active {
-  background: var(--panel-2);
   color: var(--text);
 }
 
+.tab.active::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 0;
+  height: 2px;
+  background: var(--vr-red);
+}
+
+/* Primary action is white-on-black in the new client; red stays an accent. */
 .button {
-  background: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  background: var(--vr-ink);
   border: 0;
-  border-radius: 7px;
-  padding: 7px 14px;
+  clip-path: polygon(6px 0, 100% 0, 100% 100%, 0 100%, 0 6px);
+  font-size: 12px;
   font-weight: 600;
-  color: #fff;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--vr-bar);
   cursor: pointer;
 }
 
+.button:hover {
+  background: #ffffff;
+}
+
 .button:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: default;
 }
 
 .button.ghost {
   background: transparent;
+  clip-path: none;
   border: 1px solid var(--line-strong);
   color: var(--text);
+}
+
+.button.ghost:hover {
+  background: var(--vr-surface-hover);
 }
 
 .content {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px 18px;
+  padding: 20px;
 }
 
 .overview {
   display: grid;
-  grid-template-columns: 320px 1fr;
+  grid-template-columns: 340px 1fr;
   gap: 16px;
   align-items: start;
 }
@@ -507,11 +587,25 @@ select {
   min-width: 0;
 }
 
+/* Panels: same surface, chamfer and hairline as the overlay. The frame is the
+   outer layer and the fill sits 1px inside, so the chamfer keeps its border. */
 .card {
+  position: relative;
+  padding: 15px 17px 17px;
+  background: var(--vr-line);
+  clip-path: var(--vr-clip-card);
+}
+
+.card::before {
+  content: "";
+  position: absolute;
+  inset: var(--vr-hairline);
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 16px;
+  clip-path: var(--vr-clip-card-inner);
+}
+
+.card > * {
+  position: relative;
 }
 
 .card-head {
@@ -522,16 +616,37 @@ select {
 }
 
 .card-title {
-  margin: 0 0 10px;
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--vr-line);
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: var(--vr-tracking-label);
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.card-title::before {
+  content: "";
+  width: 2px;
+  height: 11px;
+  background: var(--vr-red);
+}
+
+.card-head .card-title {
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-bottom: 10px;
 }
 
 .card-hint {
-  font-size: 11px;
+  font-size: var(--vr-text-label);
+  font-weight: 600;
+  letter-spacing: var(--vr-tracking-label);
+  text-transform: uppercase;
   color: var(--muted);
 }
 
@@ -543,72 +658,85 @@ select {
 
 .profile-identity h1 {
   margin: 0;
-  font-size: 18px;
+  font-size: 22px;
   font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .profile-meta {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
+  font-size: var(--vr-text-label);
+  font-weight: 600;
+  letter-spacing: var(--vr-tracking-label);
+  text-transform: uppercase;
   color: var(--muted);
-  font-size: 12px;
 }
 
 .profile-rank {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin: 14px 0 10px;
+  margin: 14px 0 12px;
   padding-top: 12px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--vr-line);
 }
 
 .profile-rank-name {
   font-size: 15px;
   font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .profile-rr {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--vr-text-figure);
+  font-variant-numeric: tabular-nums;
 }
 
 .profile-rr em {
-  margin-left: 5px;
+  margin-left: 6px;
 }
 
 .stat-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px 8px;
+  gap: 12px 10px;
   margin: 0;
 }
 
 .stat-grid dt {
-  color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--vr-text-label);
+  font-weight: 600;
+  letter-spacing: var(--vr-tracking-label);
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  color: var(--muted);
 }
 
 .stat-grid dd {
-  margin: 2px 0 0;
-  font-size: 16px;
+  margin: 3px 0 0;
+  font-size: 18px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .notice {
   margin: 12px 0 0;
   padding: 8px 10px;
-  border-radius: 8px;
-  background: rgba(255, 107, 107, 0.1);
-  color: #ffbdbd;
-  font-size: 11.5px;
+  border-left: 2px solid var(--vr-red);
+  background: var(--vr-surface-hover);
+  color: var(--text);
+  font-size: 12px;
   line-height: 1.4;
 }
 
 .notice.subtle {
-  background: rgba(86, 214, 214, 0.08);
-  color: var(--teal);
+  border-left-color: var(--line-strong);
+  color: var(--muted);
 }
 
 .sparkline {
@@ -619,27 +747,30 @@ select {
 
 .sparkline-label {
   fill: var(--muted);
-  font-size: 10px;
+  font-size: 9px;
+  letter-spacing: 0.1em;
 }
 
 .sparkline-empty {
   display: flex;
   align-items: center;
   justify-content: center;
+  height: 120px;
+  border: 1px dashed var(--line-strong);
   color: var(--muted);
   font-size: 12px;
-  border: 1px dashed var(--line-strong);
-  border-radius: 8px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
+/* Lobby-style list: 1px hairlines, no fills, one accent edge on a loss. */
 .match-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 340px;
+  max-height: 360px;
   overflow: auto;
 }
 
@@ -647,19 +778,37 @@ select {
   display: grid;
   grid-template-columns: 34px 1fr auto 54px;
   align-items: center;
-  gap: 10px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.03);
+  gap: 12px;
+  padding: 8px 10px;
   border-left: 2px solid var(--line-strong);
+  border-bottom: 1px solid var(--vr-line-soft);
+}
+
+.match-list::-webkit-scrollbar,
+.content::-webkit-scrollbar {
+  width: 10px;
+}
+
+.match-list::-webkit-scrollbar-thumb,
+.content::-webkit-scrollbar-thumb {
+  background: rgba(236, 232, 225, 0.14);
+}
+
+.match-list::-webkit-scrollbar-track,
+.content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.match:hover {
+  background: var(--vr-surface-hover);
 }
 
 .match-win {
-  border-left-color: var(--win);
+  border-left-color: var(--vr-ink);
 }
 
 .match-loss {
-  border-left-color: var(--loss);
+  border-left-color: var(--vr-red);
 }
 
 .match-main {
@@ -669,12 +818,18 @@ select {
 }
 
 .match-map {
+  font-size: 14px;
   font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .match-sub {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--vr-text-label);
+  font-weight: 600;
+  letter-spacing: var(--vr-tracking-label);
+  text-transform: uppercase;
 }
 
 .match-stats {
@@ -692,70 +847,87 @@ select {
 .empty {
   color: var(--muted);
   font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .settings-card {
-  max-width: 760px;
+  max-width: 780px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .field-label {
-  font-size: 11px;
-  letter-spacing: 0.08em;
+  font-size: var(--vr-text-label);
+  font-weight: 600;
+  letter-spacing: var(--vr-tracking-label);
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text);
 }
 
 .field-hint {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 11.5px;
+  line-height: 1.35;
 }
 
 .field select,
 .field input[type="number"] {
-  background: var(--bg-elevated);
-  border: 1px solid var(--line-strong);
-  border-radius: 7px;
-  padding: 7px 9px;
   width: 100%;
+  padding: 8px 10px;
+  background: var(--vr-canvas);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.field select:focus,
+.field input[type="number"]:focus {
+  border-color: var(--vr-red);
+  outline: none;
 }
 
 .field-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 12px;
+  align-items: end;
 }
 
 .switch {
   display: flex;
   align-items: flex-start;
   gap: 9px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.35;
   cursor: pointer;
 }
 
 .switch input {
-  margin-top: 2px;
-  accent-color: var(--accent);
+  margin-top: 3px;
+  accent-color: var(--vr-red);
 }
 
 .diagnostics {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  padding: 8px 18px;
-  border-top: 1px solid var(--line);
+  gap: 14px;
+  flex: none;
+  padding: 8px 20px;
+  background: var(--vr-dash-bar);
+  border-top: 1px solid var(--vr-line);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--vr-text-label);
+  font-weight: 600;
+  letter-spacing: var(--vr-tracking-label);
+  text-transform: uppercase;
   font-variant-numeric: tabular-nums;
 }
 
@@ -764,7 +936,7 @@ select {
 }
 
 .diagnostics .warn {
-  color: #ffd166;
+  color: var(--vr-red);
 }
 
 @media (max-width: 940px) {

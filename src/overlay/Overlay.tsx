@@ -35,6 +35,10 @@ const PlayerRow = memo(function PlayerRow({ player }: RowProps) {
   const known = Boolean(player?.known && player.rankTier);
   const hasStats = Boolean(player && player.matches > 0);
   const isSelf = Boolean(player?.isSelf);
+  // Riot hides the Riot ID of an incognito player but never the agent they
+  // locked, so the agent name stands in for the name cell.
+  const name = player?.name?.trim() || (player?.incognito ? player.agent : "");
+  const nameClass = player?.name?.trim() ? "vr-name" : "vr-name vr-name--agent";
   const rr = known && player ? String(player.rr) : null;
   const level = player?.level ? String(player.level) : null;
   const kd = hasStats && player ? ratio(player.kd) : null;
@@ -66,8 +70,17 @@ const PlayerRow = memo(function PlayerRow({ player }: RowProps) {
       ) : (
         <Dash />
       )}
-      <span className="vr-name" title={player ? `${player.name}#${player.tag}` : ""}>
-        {player?.name ? player.name : <Dash />}
+      <span
+        className={nameClass}
+        title={
+          player
+            ? player.name
+              ? `${player.name}#${player.tag}`
+              : `${player.agent || "unknown agent"} · incognito`
+            : ""
+        }
+      >
+        {name || <Dash />}
       </span>
       {known && player ? (
         <RankBadge

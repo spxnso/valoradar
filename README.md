@@ -24,7 +24,8 @@ to be near zero.
 
 * Agent select and live-match overlay with all 10 players: agent portrait, Riot
   ID, rank badge + RR (+ last-game delta), account level, K/D over the last five
-  games and win rate, allies left and enemies right.
+  games and win rate, allies above and enemies below. An incognito opponent has no
+  Riot ID, so the agent they locked is shown instead.
 * Dashboard with your own profile: rank, RR, peak, season wins, K/D, headshot
   rate, an RR graph, recent match history and settings.
 * Region selection (EU / NA / AP / KR / BR / LATAM / PBE), overlay on/off,
@@ -171,9 +172,9 @@ Design rules (enforced in review, see `AGENTS.md`):
   disabled only for `127.0.0.1`.
 
 Budget: JS+CSS bundle under 200 KB gzipped, release binary + resources well under
-15 MB. Actual values: **82 KB gzipped** (React + app code + CSS, plus the two
-Barlow Condensed woff2 subsets), a **4.77 MB** `valoradar.exe` and a **1.96 MB**
-NSIS installer, plus the numbers in the table below.
+15 MB. Actual values: **82 KB gzipped** (React + app code + CSS, plus the three
+Barlow Condensed woff2 subsets (400/600/700)), a **4.8 MB** `valoradar.exe` and a
+**1.96 MB** NSIS installer, plus the numbers in the table below.
 
 ### Measured footprint
 
@@ -208,38 +209,60 @@ Notes:
 * Startup costs about 4 s of CPU once (WebView2 cold start + first render) — the
   numbers above are steady state.
 
-## Overlay design
+## Design language: the Patch 13.06 client
 
-The overlay is meant to read as part of VALORANT's HUD, not as an app floating on
-top of it. Every colour, size and clip is defined once in
-[`design-tokens.css`](design-tokens.css) at the repo root; `src/styles.css`
-consumes it and `src-tauri/src/overlay_ui.rs` mirrors the geometry so the window is
-sized and placed before React renders. A test parses the tokens file and fails if
-the two drift apart.
+Both windows imitate VALORANT's rebuilt 13.06 client rather than carrying a visual
+language of their own. Every colour, size and clip is defined once in
+[`design-tokens.css`](design-tokens.css); `src/styles.css` consumes it and
+`src-tauri/src/overlay_ui.rs` mirrors the geometry so the window is sized and placed
+before React renders. A test parses the tokens file and fails if the two drift
+apart.
 
-* **Palette** — background `rgba(15,25,35,0.85)`, one hairline border
-  `rgba(236,232,225,0.12)`, text `#ECE8E1`, muted `#5A6672`, and exactly one accent,
-  VALORANT red `#FF4655` (active state, enemies' header, own-row highlight). Rank
-  badges are the only other colour. No gradients, no blur, no shadows, no glow.
-* **Geometry** — sharp corners with a single 8 px, 45° cut on the top-left, via
-  `clip-path`; 30 px rows; 20 px agent icons; 18 px rank badges.
-* **Type** — Barlow Condensed (the free stand-in for Tungsten, the game's display
-  face), uppercase and tightly tracked for headers, tabular numerals so columns
-  never wobble; 13-14 px body, 11 px labels.
+The values were sampled from the Riot designers' board for the patch (two 1920 px
+lobby frames) — see the reference list in `design-tokens.css`:
+
+| Token | Value | Where it was measured |
+| --- | --- | --- |
+| canvas | `#0C1420` | dominant colour of the home background |
+| panel | `#101824` | party panel fill, ~8 % above the canvas |
+| header bar | `#081018` | top nav strip, darker than the canvas |
+| hairline | `rgba(236,232,225,0.12)` | panel frames and section rules, `#2A3138` on a panel |
+| ink | `#F1EEE9` | titles and values |
+| muted | `#6C7C80` | labels, units, dashes — cooler than the brand slate |
+| accent | `#FF4655` | active tab, enemies' header, own-row highlight, nothing else |
+
+* **Geometry** — 45° chamfer on the top-left, 10 px, via `clip-path`. No radius
+  anywhere except the rank badge art. The frame is painted by an outer layer with
+  the fill 1 px inside it, so the chamfer keeps its hairline; cards do the same.
+* **Type** — Barlow Condensed (free stand-in for Tungsten/DIN Next): 700 condensed
+  caps for titles with `0.16em` tracking, 10 px letterspaced capitals for labels,
+  13-14 px body, tabular numerals so columns never wobble.
+* **Density** — 30 px rows for the overlay (the HUD's own row height), 1 px
+  separators, one fact per cell, fixed column widths so values swap in place.
 * **Placement** — one panel, top-right, 16 px from the screen edge, at most 320 px
   wide and 40 % of the screen height. It docks **below VALORANT's kill feed**: the
   top margin is clamped to leave the measured kill-feed box (480×336 at 1080p,
   scaled by screen height) clear, so a saved position can never cover it. Content
-  that exceeds the height budget switches to a condensed layout (fewer columns)
-  instead of growing.
-* **Motion** — a single 150 ms fade on show and hide. Nothing pulses, bounces or
-  glows while the game runs.
-* **Missing data** — a muted dash. Never an empty cell, never a placeholder icon.
+  that exceeds the height budget condenses (fewer columns) instead of growing.
+* **Motion** — a single 150 ms fade on show and hide. Nothing pulses or glows.
+* **Missing data** — a muted dash. The one substitution: an incognito opponent has
+  no Riot ID, so their **agent name** stands in for it, rendered muted.
+* **Proof** — [`docs/compare-1306.png`](docs/compare-1306.png) puts the client's
+  party panel next to the overlay, and
+  [`docs/overlay-in-client-1306.png`](docs/overlay-in-client-1306.png) composites the
+  overlay over a 13.06 client frame with the kill-feed reserve drawn.
 
 Drag the panel by its title bar (turn off *Click-through overlay* in Settings
 first), or set the top/right margins numerically; the position persists in
 `settings.json` and is clamped again on the next launch. The overlay is hidden (the
 webview is destroyed, not just hidden) whenever the phase is `menu` or `offline`.
+
+### Dashboard
+
+The main window reuses the same system: `#081018` chrome, tabs as tracked capitals
+with a red rule under the active one, panels with the same chamfer and hairline,
+lobby-style list rows and a white-on-black primary action (the client reserves red
+for state, not for buttons).
 
 ## Borderless-windowed note
 

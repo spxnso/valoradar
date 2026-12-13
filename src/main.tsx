@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 // for VALORANT's Tungsten/DIN Next (see design-tokens.css).
 import "@fontsource/barlow-condensed/latin-400.css";
 import "@fontsource/barlow-condensed/latin-600.css";
+import "@fontsource/barlow-condensed/latin-700.css";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { initStores } from "./lib/store";

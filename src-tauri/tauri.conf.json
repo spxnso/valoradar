@@ -15,6 +15,7 @@
       {
         "label": "main",
         "title": "Valoradar",
+        "theme": "Dark",
         "width": 1080,
         "height": 720,
         "minWidth": 880,

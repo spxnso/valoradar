@@ -1,118 +1,133 @@
 /**
- * Valoradar design tokens
- * =======================
+ * Valoradar design tokens — VALORANT Patch 13.06 client language
+ * ==============================================================
  *
- * One source of truth for the VALORANT-derived visual language, shared by the
- * overlay and the dashboard. `src/styles.css` imports this file directly; the
- * Rust side mirrors the geometry constants in `src-tauri/src/overlay_ui.rs` and
- * a unit test asserts both stay identical, so moving a value here is a compile
- * error away from being caught.
+ * One source of truth for the overlay and the dashboard. `src/styles.css`
+ * imports this file; the Rust side mirrors the geometry constants in
+ * `src-tauri/src/overlay_ui.rs`, and `design_tokens_match` parses this file so
+ * the two cannot drift apart.
  *
- * References studied for these values:
- * - https://valdb.gg/brand/            palette + typefaces (brand tokens)
- * - https://interfaceingame.com/screenshots/valorant-scoreboard-2/  in-game
- *                                      scoreboard: row density, hairlines,
- *                                      uppercase letterspaced labels
- * - https://interfaceingame.com/wp-content/uploads/valorant/valorant-ace.png
- *                                      kill feed geometry at 1920x1080
- * - https://www.behance.net/gallery/245432363/VISUAL-DESIGN-MODE-PANELS-Valorant-Patch-1200
- *                                      Riot mode panels: chamfered corners,
- *                                      hairline frames, red rules
+ * Where the numbers come from
+ * ---------------------------
+ * The 13.06 client was rebuilt around a flatter, darker, more instrument-like
+ * surface than the old navy HUD. Everything below is sampled or measured from
+ * the Riot designers' own board for that patch
+ * (https://www.behance.net/gallery/255820435/THIS-ONES-BIG-Valorant-Client-Update-Patch-1306),
+ * two full lobby frames at 1920 px:
  *
- * Rules that follow from the references and must not be broken:
- *   - exactly one accent (VALORANT red), never as a panel fill or a gradient;
- *   - sharp corners, one 45° chamfer, no radius except rank badges;
- *   - no blur, no glass, no drop shadows, no glow, no pulsing;
- *   - condensed uppercase headers, tabular numerals, right-aligned figures.
+ *   canvas               #0C1420   (dominant colour of the home background)
+ *   panel fill           #101824   (+8 % luminance over the canvas)
+ *   nav / header bar     #081018   (darker than the canvas, not lighter)
+ *   hairline on a panel  #2A3138   -> rgba(236, 232, 225, 0.12) over #101824
+ *   muted label ink      #6C7C80   (cooler and lighter than the brand slate)
+ *   primary ink          #F1EEE9   (the off-white, no pure #fff anywhere)
+ *   accent               #FF4655   (only alerts, active tab, own row)
+ *
+ * Geometry from the same frames: 1 px hairlines everywhere, 30 px list rows in
+ * the party panel, ~11 px letterspaced capitals for labels against condensed
+ * caps for titles, and 45° chamfers (never radii) on every container.
+ *
+ * Rules that hold across both surfaces:
+ *   - one accent (VALORANT red); no second hue, no gradient, no glow;
+ *   - square corners, one 45° chamfer, radius only on rank badges;
+ *   - flat surfaces, no blur, no glass, no drop shadow;
+ *   - condensed uppercase titles, letterspaced uppercase labels, tabular
+ *     numerals, figures right-aligned so columns never shift.
  */
 
 :root {
   /* ---------------------------------------------------------------- palette */
-  /* VALORANT brand tokens (non-negotiable). */
+  /* Brand tokens (non-negotiable). */
   --vr-red: #ff4655; /* VALORANT Red   - the only accent */
-  --vr-navy: #0f1923; /* Dark Navy      - every surface */
-  --vr-white: #ece8e1; /* Off-white      - primary text */
-  --vr-slate: #5a6672; /* Slate          - secondary text, rules */
+  --vr-navy: #0f1923; /* Dark Navy      - the brand navy */
+  --vr-white: #ece8e1; /* Off-white      - brand ink */
+  --vr-slate: #5a6672; /* Slate          - brand secondary */
 
-  /* Surfaces, all derived from the four tokens above. */
-  --vr-surface: rgba(15, 25, 35, 0.85);
-  --vr-surface-header: rgba(15, 25, 35, 0.94);
-  --vr-surface-row: rgba(236, 232, 225, 0.03);
-  --vr-surface-self: rgba(255, 70, 85, 0.14);
-  --vr-line: rgba(236, 232, 225, 0.12); /* the single 1px border */
-  --vr-line-soft: rgba(90, 102, 114, 0.42); /* slate separator rows */
-  --vr-text: var(--vr-white);
-  --vr-text-muted: var(--vr-slate);
+  /* 13.06 client surfaces, sampled from the boards. */
+  --vr-canvas: #0c1420; /* home background */
+  --vr-panel: #101824; /* panel fill */
+  --vr-bar: #081018; /* header / nav bar */
+  --vr-ink: #f1eee9; /* primary text */
+  --vr-muted: #6c7c80; /* labels, units, dashes */
+
+  /* Overlay surfaces: near-opaque like the client chrome, flat. */
+  --vr-surface: rgba(16, 24, 36, 0.92);
+  --vr-surface-header: rgba(8, 16, 24, 0.94);
+  --vr-surface-self: rgba(255, 70, 85, 0.1);
+  --vr-surface-hover: rgba(236, 232, 225, 0.04);
+
+  /* Rules: one hairline weight, two alphas. */
+  --vr-line: rgba(236, 232, 225, 0.12); /* panel border + header rule */
+  --vr-line-soft: rgba(236, 232, 225, 0.09); /* row separators */
+  --vr-line-strong: rgba(236, 232, 225, 0.2); /* focus, controls */
+  --vr-text: var(--vr-ink);
+  --vr-text-muted: var(--vr-muted);
 
   /* --------------------------------------------------------------- geometry */
-  --vr-panel-width: 320px; /* hard max, the panel condenses instead */
+  --vr-panel-width: 320px; /* hard max: content condenses instead */
   --vr-panel-pad: 10px;
-  --vr-corner-cut: 8px; /* the one 45° chamfer, top-left */
+  --vr-corner-cut: 10px; /* the one 45° chamfer, top-left */
   --vr-hairline: 1px;
   --vr-row-height: 30px;
   --vr-row-height-compact: 26px;
   --vr-row-height-dense: 24px;
-  --vr-header-height: 26px;
-  --vr-labels-height: 18px;
-  --vr-team-title-height: 18px;
+  --vr-header-height: 28px;
+  --vr-labels-height: 16px;
+  --vr-team-title-height: 20px;
   --vr-icon-size: 20px;
   --vr-badge-size: 18px;
   --vr-gap: 8px;
   --vr-gap-tight: 6px;
-  --vr-separator-height: 6px;
+  --vr-separator-height: 8px;
+  /* Red rule at the left of a section header (the client's active marker). */
+  --vr-tick-width: 3px;
+  --vr-tick-height: 11px;
 
-  /* Scoreboard columns. Fixed widths: values swap in place, the panel never
-     reflows when data arrives. */
+  /* Scoreboard columns. Fixed widths: values swap in place, nothing reflows. */
   --vr-col-rr: 22px;
   --vr-col-level: 28px;
   --vr-col-kd: 28px;
   --vr-col-wr: 30px;
   --vr-col-gap: 8px;
 
-  /* Placement. The kill feed owns the top-right corner of the screen: the
-     panel is docked below it and the Rust layout clamps it there. */
-  --vr-screen-edge: 16px; /* right margin from the screen edge */
+  /* Placement. The kill feed owns the top-right corner: the panel docks under
+     it and `overlay_ui::place` clamps it there. */
+  --vr-screen-edge: 16px;
   --vr-killfeed-reserve: 336px; /* measured at 1080p, scaled by screen height */
   --vr-killfeed-gap: 12px;
-  --vr-panel-max-height-ratio: 0.4; /* of screen height */
+  --vr-panel-max-height-ratio: 0.4;
 
-  /* Top-left chamfer: one clipped corner, everything else square. */
-  --vr-clip: polygon(
-    8px 0,
-    100% 0,
-    100% 100%,
-    0 100%,
-    0 8px
-  );
-  --vr-clip-inner: polygon(
-    7px 0,
-    100% 0,
-    100% 100%,
-    0 100%,
-    0 7px
-  );
+  /* Top-left chamfer, everything else square. Same polygon for cards. */
+  --vr-clip: polygon(10px 0, 100% 0, 100% 100%, 0 100%, 0 10px);
+  --vr-clip-inner: polygon(9px 0, 100% 0, 100% 100%, 0 100%, 0 9px);
+  --vr-clip-card: polygon(12px 0, 100% 0, 100% 100%, 0 100%, 0 12px);
+  --vr-clip-card-inner: polygon(11px 0, 100% 0, 100% 100%, 0 100%, 0 11px);
 
   /* ------------------------------------------------------------------ type */
-  /* Tungsten and DIN Next are commercial; Barlow Condensed is the free
-     equivalent (condensed grotesque, tall caps, tight spacing). */
+  /* Tungsten + DIN Next are commercial; Barlow Condensed is the free stand-in
+     (condensed grotesque, tall caps, tight sidebearings). */
   --vr-font: "Barlow Condensed", "Oswald", "Arial Narrow", "Segoe UI", sans-serif;
   --vr-font-numeric: "Barlow Condensed", "DIN Alternate", monospace;
-  --vr-text-title: 12px; /* panel title */
-  --vr-text-label: 11px; /* column + section labels */
+  --vr-text-title: 13px; /* panel title */
+  --vr-text-tab: 13px; /* top-level tabs / nav */
+  --vr-text-label: 10px; /* column labels, chips, units */
+  --vr-text-section: 11px; /* team headers */
   --vr-text-body: 14px; /* player rows */
   --vr-text-figure: 13px; /* numerals */
   --vr-tracking-title: 0.16em;
-  --vr-tracking-label: 0.09em;
+  --vr-tracking-label: 0.18em;
+  --vr-tracking-tab: 0.12em;
 
   /* ---------------------------------------------------------------- motion */
   --vr-fade-ms: 150ms; /* the only animation: show/hide fade */
 
   /* ------------------------------------------------------------- dashboard */
-  --vr-dash-bg: #0b1219;
-  --vr-dash-panel: #121d28;
-  --vr-dash-panel-2: #16222f;
-  --vr-dash-line: rgba(236, 232, 225, 0.07);
-  --vr-dash-line-strong: rgba(236, 232, 225, 0.14);
-  --vr-dash-win: #3ddc97;
-  --vr-dash-loss: #ff6b6b;
+  --vr-dash-bg: var(--vr-canvas);
+  --vr-dash-panel: var(--vr-panel);
+  --vr-dash-panel-2: #141d2a;
+  --vr-dash-bar: var(--vr-bar);
+  --vr-dash-line: rgba(236, 232, 225, 0.08);
+  --vr-dash-line-strong: rgba(236, 232, 225, 0.16);
+  --vr-dash-win: var(--vr-ink);
+  --vr-dash-loss: var(--vr-red);
 }

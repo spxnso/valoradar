@@ -15,17 +15,17 @@ pub const PANEL_WIDTH: f64 = 320.0;
 /// Inner padding of the panel.
 pub const PANEL_PAD: f64 = 10.0;
 /// The single 45° chamfer on the top-left corner.
-pub const CORNER_CUT: f64 = 8.0;
+pub const CORNER_CUT: f64 = 10.0;
 /// One scoreboard row.
 pub const ROW_HEIGHT: f64 = 30.0;
 /// Panel title bar.
-pub const HEADER_HEIGHT: f64 = 26.0;
+pub const HEADER_HEIGHT: f64 = 28.0;
 /// Column-label strip.
-pub const LABELS_HEIGHT: f64 = 18.0;
+pub const LABELS_HEIGHT: f64 = 16.0;
 /// `ALLIES` / `ENEMIES` section labels, one per team.
-pub const TEAM_TITLE_HEIGHT: f64 = 18.0;
+pub const TEAM_TITLE_HEIGHT: f64 = 20.0;
 /// Slate separator between the ally and enemy blocks.
-pub const SEPARATOR_HEIGHT: f64 = 6.0;
+pub const SEPARATOR_HEIGHT: f64 = 8.0;
 /// Rows per team: a Valorant lobby always has five per side.
 pub const ROWS_PER_TEAM: f64 = 5.0;
 /// Margin from the screen edge when the user has not moved the panel.
@@ -173,8 +173,8 @@ mod tests {
 
     #[test]
     fn natural_height_holds_ten_rows() {
-        // 2*10 padding + 26 header + 18 labels + 2*18 team titles + 300 rows + 6 separator
-        assert_eq!(natural_height(), 406.0);
+        // 2*10 padding + 28 header + 16 labels + 2*20 team titles + 300 rows + 8 separator
+        assert_eq!(natural_height(), 412.0);
     }
 
     #[test]
@@ -182,7 +182,7 @@ mod tests {
         let screen = (1920.0, 1080.0);
         let placement = place(screen.0, screen.1, DEFAULT_TOP, DEFAULT_RIGHT);
         assert_eq!(placement.width, 320.0);
-        assert_eq!(placement.height, 406.0);
+        assert_eq!(placement.height, 412.0);
         assert_eq!(placement.x, 1584.0); // 1920 - 16 - 320
         assert_eq!(placement.y, 348.0); // reserve 336 + 12 gap
         assert!(placement.y >= killfeed_reserve(screen.1));

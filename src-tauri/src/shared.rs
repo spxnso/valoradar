@@ -86,6 +86,8 @@ pub struct PlayerView {
     pub name: String,
     /// Riot ID tag.
     pub tag: String,
+    /// True when Riot hides this player's Riot ID.
+    pub incognito: bool,
     /// Own team.
     pub ally: bool,
     /// Agent display name.
@@ -724,6 +726,7 @@ fn build_view(
         puuid: player.puuid.clone(),
         name: player.name.clone(),
         tag: player.tag.clone(),
+        incognito: player.incognito,
         ally: player.ally,
         agent: agent.name,
         agent_icon: agent.icon,

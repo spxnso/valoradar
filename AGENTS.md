@@ -85,21 +85,29 @@ Rules that follow from it:
   (`Shared::apply_overlay`), never by CSS opacity in the frontend. It must not
   exist in the menu — it is not declared in `tauri.conf.json` on purpose.
 
-## Overlay design rules
+## Design language: VALORANT Patch 13.06 client
 
-The overlay must look like an extension of VALORANT's own HUD, not like an app on
-top of it.
+Both windows imitate VALORANT's rebuilt 13.06 client; they do not have a visual
+language of their own. When a reference exists, copy it instead of inventing an
+alternative.
 
-* **`design-tokens.css` at the repo root is the only source of overlay colours,
-  sizes and clips.** `src/styles.css` consumes the variables and
+* **`design-tokens.css` at the repo root is the only source of colours, sizes and
+  clips.** `src/styles.css` consumes the variables and
   `src-tauri/src/overlay_ui.rs` mirrors the geometry for window sizing; the
   `overlay_ui::tests::design_tokens_match` test parses the CSS and fails when the
   two drift. Update all three when a token changes.
-* **Brand values are non-negotiable:** background `rgba(15,25,35,0.85)`, border
-  `rgba(236,232,225,0.12)`, text `#ECE8E1`, muted `#5A6672`, and exactly one
-  accent, `#FF4655`. No gradients, no blur, no glassmorphism, no shadows, no glow.
-* **One clipped corner** (top-left, 8 px, 45°) and no rounded corners anywhere
-  except the rank badges.
+* **Surfaces, sampled from the 13.06 client boards:** canvas `#0C1420`, panel
+  `#101824`, header/nav bar `#081018`, ink `#F1EEE9`, muted `#6C7C80`, one accent
+  `#FF4655`. The overlay is `rgba(16,24,36,0.92)`. No gradients, no blur, no
+  glassmorphism, no shadows, no glow, no second hue.
+* **One hairline weight**, `rgba(236,232,225,0.12)` for frames and section rules,
+  `0.09` for row separators. The frame is always painted by an outer layer with the
+  fill 1 px inside it, so the chamfer keeps its border.
+* **One clipped corner** (top-left, 10 px, 45°) and no rounded corners anywhere
+  except the rank badges. Buttons and cards reuse the same chamfer family.
+* **Type:** Barlow Condensed (free stand-in for Tungsten/DIN Next). Condensed
+  uppercase titles at 700 with `0.16em` tracking, 10 px letterspaced capitals for
+  labels, 13-14 px body, tabular numerals right-aligned in fixed columns.
 * **The panel never covers the kill feed.** `overlay_ui::place` clamps the top
   margin under `killfeed_reserve()`, which derives from the 480×336 box measured at
   1080p. Never bypass it, and keep the geometry tests for 1920×1080 and 2560×1440.
@@ -109,7 +117,11 @@ top of it.
 * **No animation except one 150 ms fade** on show and hide
   (`--vr-fade-ms`, `Shared::fade_out_overlay`). Nothing pulses, bounces or glows.
 * **Missing data renders a muted dash**, never an empty cell or a placeholder
-  icon.
+  icon. The one exception: an incognito player has no Riot ID, so the agent name
+  stands in for it (`PlayerView.incognito`, muted styling).
+* **The audit trail lives in `docs/`:** `compare-1306.png` (client panel next to the
+  overlay) and `overlay-in-client-1306.png` (composite, with the kill-feed reserve
+  drawn). Regenerate them when the visual language changes.
 
 ## Conventions
 
@@ -132,6 +144,7 @@ top of it.
 src/                  React + TypeScript (dashboard + overlay)
 src/lib/store.ts      event stores, revision dedupe, hidden-window deferral
 src/overlay/          the /overlay route (transparent window)
+docs/                 design comparison screenshots used as the visual audit
 design-tokens.css     overlay palette, geometry, type and placement tokens
 src/dashboard/        profile, RR graph, match history, settings
 src-tauri/src/        Rust backend (see module list above)

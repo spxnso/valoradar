@@ -25,6 +25,9 @@ const NAMES: [&str; 10] = [
     "Nova", "Vex", "Echo", "Kite", "Rune", "Sable", "Talon", "Wisp", "Zephyr", "Onyx",
 ];
 const TAGS: [&str; 4] = ["EUW", "NA1", "EUNE", "TR1"];
+/// Enemy slot whose Riot ID Riot hides in mock mode: the overlay has to fall
+/// back to the agent name there.
+const INCOGNITO_SLOT: usize = 7;
 
 /// Small deterministic PRNG so mock data is stable between runs.
 struct Lcg(u64);
@@ -102,15 +105,23 @@ fn fake_players() -> Vec<RosterPlayer> {
     (0..10)
         .map(|index| RosterPlayer {
             puuid: player_puuid(index),
-            name: NAMES[index].to_string(),
-            tag: TAGS[index % TAGS.len()].to_string(),
+            name: if index == INCOGNITO_SLOT {
+                String::new()
+            } else {
+                NAMES[index].to_string()
+            },
+            tag: if index == INCOGNITO_SLOT {
+                String::new()
+            } else {
+                TAGS[index % TAGS.len()].to_string()
+            },
             team: if index < 5 { Team::Blue } else { Team::Red },
             ally: index < 5,
             agent: agent_uuids()
                 .get(index % agent_uuids().len().max(1))
                 .cloned()
                 .unwrap_or_default(),
-            incognito: false,
+            incognito: index == INCOGNITO_SLOT,
             level: 20,
         })
         .collect()
@@ -253,5 +264,24 @@ pub fn publish_profile(shared: &Arc<Shared>) {
 pub fn seed_all(shared: &Shared) {
     for wave in 0..5 {
         seed_wave(shared, wave * 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mock_lobby_contains_one_incognito_enemy() {
+        let players = fake_players();
+        let hidden: Vec<&RosterPlayer> = players.iter().filter(|p| p.incognito).collect();
+        assert_eq!(hidden.len(), 1, "one slot demonstrates the incognito rule");
+        let player = hidden.first().expect("one incognito slot");
+        assert!(player.name.is_empty() && player.tag.is_empty());
+        assert!(
+            !player.agent.is_empty(),
+            "the agent replaces the hidden name"
+        );
+        assert!(!player.ally, "the hidden name sits on the enemy team");
     }
 }

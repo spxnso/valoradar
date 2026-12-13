@@ -6,6 +6,7 @@ export interface PlayerView {
   puuid: string;
   name: string;
   tag: string;
+  incognito: boolean;
   ally: boolean;
   agent: string;
   agentIcon: string;
