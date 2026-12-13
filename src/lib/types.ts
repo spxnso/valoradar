@@ -1,0 +1,129 @@
+/** Types mirroring the Rust snapshot/profile payloads (serde camelCase). */
+
+export type Phase = "offline" | "menu" | "agent_select" | "in_match";
+
+export interface PlayerView {
+  puuid: string;
+  name: string;
+  tag: string;
+  ally: boolean;
+  agent: string;
+  agentIcon: string;
+  level: number;
+  rankTier: number;
+  rankName: string;
+  rankIcon: string;
+  rankColor: string;
+  peakName: string;
+  rr: number;
+  rrDelta: number;
+  kd: number;
+  winRate: number;
+  hsPct: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  matches: number;
+  known: boolean;
+  isSelf: boolean;
+}
+
+export interface Snapshot {
+  revision: number;
+  phase: Phase;
+  mode: string;
+  note: string;
+  matchId: string;
+  selfPuuid: string;
+  selfName: string;
+  roster: PlayerView[];
+  fetching: number;
+  updatedAt: number;
+}
+
+export interface RrPoint {
+  matchId: string;
+  tier: number;
+  rr: number;
+  delta: number;
+  at: number;
+}
+
+export interface MatchRow {
+  matchId: string;
+  map: string;
+  queue: string;
+  agent: string;
+  agentIcon: string;
+  won: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  kd: number;
+  hsPct: number;
+  score: string;
+  startedAt: number;
+  rrDelta: number;
+  rankTier: number;
+}
+
+export interface Profile {
+  puuid: string;
+  name: string;
+  tag: string;
+  level: number;
+  rankName: string;
+  rankIcon: string;
+  rankColor: string;
+  rankTier: number;
+  rr: number;
+  rrDelta: number;
+  peakName: string;
+  wins: number;
+  kd: number;
+  winRate: number;
+  hsPct: number;
+  rrHistory: RrPoint[];
+  matches: MatchRow[];
+  updatedAt: number;
+  refreshing: boolean;
+  error: string;
+}
+
+export type OverlayCorner = "top-right" | "top-left" | "bottom-right" | "bottom-left";
+
+export interface Settings {
+  region: string;
+  overlayEnabled: boolean;
+  overlayClickThrough: boolean;
+  deepStats: boolean;
+  overlayCorner: OverlayCorner;
+  pollMenuMs: number;
+  pollAgentSelectMs: number;
+  pollMatchMs: number;
+}
+
+export interface Diagnostics {
+  mode: string;
+  phase: Phase;
+  requests: number;
+  cacheEntries: number;
+  assetsReady: boolean;
+  clientVersion: string;
+  note: string;
+  pollMs: number;
+  uptimeSecs: number;
+  assetErrors: string[];
+}
+
+export interface RegionOption {
+  id: string;
+  label: string;
+}
+
+export interface Meta {
+  regions: RegionOption[];
+  region: string;
+  mode: string;
+  version: string;
+}

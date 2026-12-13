@@ -1,0 +1,846 @@
+//! Shared application state: the snapshot pushed to the frontend, the profile,
+//! settings, assets and the persistent cache.
+//!
+//! # Re-render contract
+//! The Rust side owns the truth. A snapshot is emitted **only** when its content
+//! actually changed (`PartialEq` on the whole struct), and every snapshot carries
+//! a monotonically increasing `revision`. The frontend uses the revision to drop
+//! duplicate events, which keeps the overlay free of re-render storms while the
+//! engine polls every few seconds.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+use serde::{Deserialize, Serialize};
+use tauri::webview::WebviewWindowBuilder;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow};
+
+use crate::assets::Assets;
+use crate::auth::AuthState;
+use crate::cache::Cache;
+use crate::http::Http;
+use crate::roster::RosterPlayer;
+use crate::settings::Settings;
+use crate::stats::{RankInfo, RecentStats, RrPoint};
+use crate::util::{round_one, unix_now};
+
+/// Event carrying a [`Snapshot`].
+pub const SNAPSHOT_EVENT: &str = "valoradar://snapshot";
+/// Event carrying a [`Profile`].
+pub const PROFILE_EVENT: &str = "valoradar://profile";
+
+/// How often the cache file is written while the app runs.
+pub const CACHE_FLUSH_INTERVAL_SECS: u64 = 30;
+
+/// Label of the overlay webview window.
+pub const OVERLAY_LABEL: &str = "overlay";
+/// Overlay window size in logical pixels.
+const OVERLAY_SIZE: (f64, f64) = (720.0, 460.0);
+/// Route the overlay webview loads.
+const OVERLAY_ROUTE: &str = "index.html#/overlay";
+
+/// Coarse game phase; the only thing the overlay visibility depends on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    /// Valorant is not running (lockfile missing).
+    #[default]
+    Offline,
+    /// Client running, no match.
+    Menu,
+    /// Agent select for `match_id`.
+    AgentSelect,
+    /// Live match for `match_id`.
+    InMatch,
+}
+
+impl Phase {
+    /// True when the overlay should be displayed.
+    pub fn is_gameplay(self) -> bool {
+        matches!(self, Self::AgentSelect | Self::InMatch)
+    }
+
+    /// Lower-case label for the dashboard.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Offline => "offline",
+            Self::Menu => "menu",
+            Self::AgentSelect => "agent select",
+            Self::InMatch => "in match",
+        }
+    }
+}
+
+/// One player row as rendered by the overlay.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerView {
+    /// PUUID.
+    pub puuid: String,
+    /// Riot ID name (empty when unresolved).
+    pub name: String,
+    /// Riot ID tag.
+    pub tag: String,
+    /// Own team.
+    pub ally: bool,
+    /// Agent display name.
+    pub agent: String,
+    /// Agent portrait URL.
+    pub agent_icon: String,
+    /// Account level, 0 when unknown.
+    pub level: i64,
+    /// Tier index.
+    pub rank_tier: i64,
+    /// Rank name, "" when unknown.
+    pub rank_name: String,
+    /// Rank badge URL.
+    pub rank_icon: String,
+    /// Rank accent colour.
+    pub rank_color: String,
+    /// Highest tier reached.
+    pub peak_name: String,
+    /// Ranked rating.
+    pub rr: i64,
+    /// RR of the last game.
+    pub rr_delta: i64,
+    /// K/D of the last five games.
+    pub kd: f64,
+    /// Win rate percentage of the last five games.
+    pub win_rate: f64,
+    /// Headshot percentage.
+    pub hs_pct: f64,
+    /// Kills over the last five games.
+    pub kills: u32,
+    /// Deaths over the last five games.
+    pub deaths: u32,
+    /// Assists over the last five games.
+    pub assists: u32,
+    /// Number of matches the aggregate covers.
+    pub matches: u32,
+    /// True when the rank block is known (independent of K/D availability).
+    pub known: bool,
+    /// True for the local player.
+    pub is_self: bool,
+}
+
+/// Everything the overlay needs, pushed as one event.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    /// Monotonic change counter.
+    pub revision: u64,
+    /// Current phase.
+    pub phase: Phase,
+    /// `live` or `mock`.
+    pub mode: String,
+    /// Short human readable status (shown in the dashboard).
+    pub note: String,
+    /// Current match id, empty when none.
+    pub match_id: String,
+    /// Own PUUID (empty in mock).
+    pub self_puuid: String,
+    /// Own Riot ID.
+    pub self_name: String,
+    /// Players, allies first.
+    pub roster: Vec<PlayerView>,
+    /// Players whose stats are still being fetched.
+    pub fetching: u32,
+    /// Unix seconds of the last change.
+    pub updated_at: i64,
+}
+
+impl Snapshot {
+    /// True when all ten players have been resolved.
+    pub fn roster_complete(&self) -> bool {
+        self.roster.len() >= 10
+    }
+}
+
+/// One row of the dashboard match history.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchRow {
+    /// Match id.
+    pub match_id: String,
+    /// Map display name.
+    pub map: String,
+    /// Queue id.
+    pub queue: String,
+    /// Agent display name.
+    pub agent: String,
+    /// Agent portrait URL.
+    pub agent_icon: String,
+    /// Won the match.
+    pub won: bool,
+    /// Kills.
+    pub kills: u32,
+    /// Deaths.
+    pub deaths: u32,
+    /// Assists.
+    pub assists: u32,
+    /// K/D.
+    pub kd: f64,
+    /// Headshot percentage.
+    pub hs_pct: f64,
+    /// Round score, e.g. `13-9`.
+    pub score: String,
+    /// Match start, unix seconds.
+    pub started_at: i64,
+    /// RR change for this match (0 when unknown).
+    pub rr_delta: i64,
+    /// Tier after this match (0 when unknown).
+    pub rank_tier: i64,
+}
+
+/// Own profile for the dashboard.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    /// Own PUUID.
+    pub puuid: String,
+    /// Own name.
+    pub name: String,
+    /// Own tag.
+    pub tag: String,
+    /// Account level.
+    pub level: i64,
+    /// Rank name.
+    pub rank_name: String,
+    /// Rank badge URL.
+    pub rank_icon: String,
+    /// Rank accent colour.
+    pub rank_color: String,
+    /// Tier index.
+    pub rank_tier: i64,
+    /// Ranked rating.
+    pub rr: i64,
+    /// RR change of the last game.
+    pub rr_delta: i64,
+    /// Peak rank name.
+    pub peak_name: String,
+    /// Season wins.
+    pub wins: i64,
+    /// K/D over the last five games.
+    pub kd: f64,
+    /// Win rate over the last five games.
+    pub win_rate: f64,
+    /// Headshot percentage over the last five games.
+    pub hs_pct: f64,
+    /// RR history, oldest first.
+    pub rr_history: Vec<RrPoint>,
+    /// Recent matches, newest first.
+    pub matches: Vec<MatchRow>,
+    /// Unix seconds of the last successful refresh.
+    pub updated_at: i64,
+    /// True while a refresh is running.
+    pub refreshing: bool,
+    /// Last error, empty when the last refresh succeeded.
+    pub error: String,
+}
+
+/// Diagnostic values shown at the bottom of the dashboard.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Diagnostics {
+    /// `live` or `mock`.
+    pub mode: String,
+    /// Current phase.
+    pub phase: Phase,
+    /// HTTP requests issued since start.
+    pub requests: u64,
+    /// Cached players.
+    pub cache_entries: usize,
+    /// True when agents/tiers are loaded.
+    pub assets_ready: bool,
+    /// Client version sent to Riot.
+    pub client_version: String,
+    /// Current status note.
+    pub note: String,
+    /// Current poll interval in milliseconds.
+    pub poll_ms: u64,
+    /// Seconds since start.
+    pub uptime_secs: i64,
+    /// Non-fatal asset fetch problems.
+    pub asset_errors: Vec<String>,
+}
+
+/// Process-wide state shared by the engine, the mock driver and the commands.
+pub struct Shared {
+    /// App handle, used to emit events and manage the overlay window.
+    pub app: AppHandle,
+    /// Directory for cache/settings/assets.
+    pub data_dir: PathBuf,
+    /// `live` or `mock`.
+    pub mode: &'static str,
+    /// Pooled HTTP clients.
+    pub http: Http,
+    /// Static assets.
+    pub assets: RwLock<Assets>,
+    /// Persistent player cache.
+    pub cache: Cache,
+    /// User settings.
+    pub settings: RwLock<Settings>,
+    /// Current snapshot.
+    pub snapshot: RwLock<Snapshot>,
+    /// Own profile.
+    pub profile: RwLock<Profile>,
+    /// Credentials.
+    pub auth: RwLock<AuthState>,
+    /// Raw roster of the current phase.
+    pub raw_roster: RwLock<Vec<RosterPlayer>>,
+    /// Generation of the current match; stats jobs from older generations stop.
+    pub generation: AtomicU64,
+    /// PUUIDs already attempted in the current generation.
+    pub attempted: Mutex<HashSet<String>>,
+    /// Overlay visibility last applied.
+    pub overlay_shown: AtomicBool,
+    /// Client version for `X-Riot-ClientVersion`.
+    pub client_version: RwLock<String>,
+    /// Asset fetch problems.
+    pub asset_errors: RwLock<Vec<String>>,
+    /// Unix seconds when the process started.
+    pub started_at: i64,
+    /// Serialises snapshot mutations coming from several tasks.
+    publish_lock: Mutex<()>,
+}
+
+impl Shared {
+    /// Builds the shared state. `mode` is `live` or `mock`.
+    pub fn new(
+        app: AppHandle,
+        data_dir: PathBuf,
+        mode: &'static str,
+    ) -> crate::error::Result<Self> {
+        let cache = Cache::load(data_dir.join("players.json"));
+        let mut assets =
+            crate::assets::load_cache(&data_dir.join("assets.json")).unwrap_or_default();
+        if assets.agents.is_empty() {
+            // Offline-capable: a small built-in table keeps agent names/icons
+            // available when the CDN has never been reached.
+            assets.agents = crate::assets::fallback_agents();
+        }
+        let settings = crate::settings::load(&data_dir.join("settings.json"));
+        let client_version = if assets.client_version.is_empty() {
+            crate::endpoints::CLIENT_VERSION_FALLBACK.to_string()
+        } else {
+            assets.client_version.clone()
+        };
+        Ok(Self {
+            app,
+            data_dir,
+            mode,
+            http: Http::new()?,
+            assets: RwLock::new(assets),
+            cache,
+            settings: RwLock::new(settings),
+            snapshot: RwLock::new(Snapshot {
+                mode: mode.to_string(),
+                phase: Phase::Offline,
+                note: "starting".to_string(),
+                updated_at: unix_now(),
+                ..Snapshot::default()
+            }),
+            profile: RwLock::new(Profile::default()),
+            auth: RwLock::new(AuthState::default()),
+            raw_roster: RwLock::new(Vec::new()),
+            generation: AtomicU64::new(0),
+            attempted: Mutex::new(HashSet::new()),
+            overlay_shown: AtomicBool::new(false),
+            client_version: RwLock::new(client_version),
+            asset_errors: RwLock::new(Vec::new()),
+            started_at: unix_now(),
+            publish_lock: Mutex::new(()),
+        })
+    }
+
+    /// Current snapshot clone.
+    pub fn snapshot(&self) -> Snapshot {
+        read(&self.snapshot).clone()
+    }
+
+    /// Current settings clone.
+    pub fn settings(&self) -> Settings {
+        read(&self.settings).clone()
+    }
+
+    /// Current region id (cloned to keep borrows short in the polling loop).
+    pub fn region(&self) -> String {
+        read(&self.settings).region.clone()
+    }
+
+    /// Current profile clone.
+    pub fn profile(&self) -> Profile {
+        read(&self.profile).clone()
+    }
+
+    /// Current assets clone (small: ~30 agents, 26 tiers).
+    pub fn assets(&self) -> Assets {
+        read(&self.assets).clone()
+    }
+
+    /// Client version used for remote calls.
+    pub fn client_version(&self) -> String {
+        read(&self.client_version).clone()
+    }
+
+    /// Sets the client version (after an asset refresh).
+    pub fn set_client_version(&self, version: String) {
+        *write(&self.client_version) = version.clone();
+        if let Ok(mut assets) = self.assets.write() {
+            assets.client_version = version;
+        }
+    }
+
+    /// Poll interval for the current phase.
+    pub fn poll_interval_ms(&self) -> u64 {
+        let settings = self.settings();
+        match read(&self.snapshot).phase {
+            Phase::AgentSelect => settings.poll_agent_select_ms,
+            Phase::InMatch => settings.poll_match_ms,
+            Phase::Menu | Phase::Offline => settings.poll_menu_ms,
+        }
+    }
+
+    /// Mutates the snapshot and emits it when anything changed.
+    pub fn publish(&self, update: impl FnOnce(&mut Snapshot)) -> bool {
+        let _guard = lock(&self.publish_lock);
+        let mut current = write(&self.snapshot);
+        let mut next = current.clone();
+        update(&mut next);
+        if next == *current {
+            return false;
+        }
+        next.revision = current.revision.wrapping_add(1);
+        next.updated_at = unix_now();
+        *current = next.clone();
+        drop(current);
+        if let Err(err) = self.app.emit(SNAPSHOT_EVENT, &next) {
+            eprintln!("valoradar: snapshot emit failed: {err}");
+        }
+        true
+    }
+
+    /// Mutates and emits the profile.
+    pub fn publish_profile(&self, update: impl FnOnce(&mut Profile)) -> bool {
+        let mut current = write(&self.profile);
+        let mut next = current.clone();
+        update(&mut next);
+        if next == *current {
+            return false;
+        }
+        *current = next.clone();
+        drop(current);
+        if let Err(err) = self.app.emit(PROFILE_EVENT, &next) {
+            eprintln!("valoradar: profile emit failed: {err}");
+        }
+        true
+    }
+
+    /// Sets the note shown in the dashboard, only emitting on change.
+    pub fn set_note(&self, note: impl Into<String>) {
+        let note = note.into();
+        self.publish(|snapshot| {
+            if snapshot.note != note {
+                snapshot.note = note;
+            }
+        });
+    }
+
+    /// Registers a new match generation, invalidating in-flight stats jobs.
+    pub fn next_generation(&self) -> u64 {
+        if let Ok(mut attempted) = self.attempted.lock() {
+            attempted.clear();
+        }
+        self.generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Current generation.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    /// Marks a PUUID as attempted for a generation. Returns false when it was
+    /// already attempted, which is what guarantees "never fetch twice per match".
+    pub fn claim(&self, generation: u64, puuid: &str) -> bool {
+        if self.generation() != generation {
+            return false;
+        }
+        let Ok(mut attempted) = self.attempted.lock() else {
+            return false;
+        };
+        if attempted.contains(puuid) {
+            return false;
+        }
+        attempted.insert(puuid.to_string());
+        true
+    }
+
+    /// Recomputes [`PlayerView`]s from the raw roster, the cache and the assets,
+    /// then publishes them. Cheap: ~10 players, no I/O.
+    pub fn rebuild_roster(&self) {
+        let raw = read(&self.raw_roster).clone();
+        if raw.is_empty() {
+            self.publish(|snapshot| {
+                snapshot.roster.clear();
+                snapshot.fetching = 0;
+            });
+            return;
+        }
+        let assets = self.assets();
+        let now = unix_now();
+        let self_puuid = read(&self.snapshot).self_puuid.clone();
+        let attempted = self
+            .attempted
+            .lock()
+            .map(|set| set.clone())
+            .unwrap_or_default();
+        let settings = self.settings();
+
+        let mut views = Vec::with_capacity(raw.len());
+        let mut fetching = 0u32;
+        for player in &raw {
+            let cached = self.cache.get(&player.puuid).unwrap_or_default();
+            let rank = cached.rank.clone().filter(|_| cached.rank_fresh(now));
+            if rank.is_none() && !attempted.contains(&player.puuid) {
+                fetching += 1;
+            }
+            let recent = cached
+                .recent
+                .clone()
+                .filter(|_| cached.recent_fresh(now) && settings.deep_stats);
+            views.push(build_view(player, rank, recent, &assets, &self_puuid));
+        }
+        self.publish(|snapshot| {
+            snapshot.roster = views;
+            snapshot.fetching = fetching;
+        });
+    }
+
+    /// Shows the overlay for the current phase, or tears it down again.
+    ///
+    /// The overlay webview does not exist until a match starts and is
+    /// **destroyed**, not hidden, as soon as the phase leaves agent select and
+    /// the match: a WebView2 instance costs well over 100 MB of private memory,
+    /// so in the menu Valoradar runs exactly one webview. It is docked to the
+    /// configured screen corner before it appears, so it never lands in the
+    /// middle of the game.
+    pub fn apply_overlay(&self) {
+        let snapshot = self.snapshot();
+        let settings = self.settings();
+        let show = settings.overlay_enabled && snapshot.phase.is_gameplay();
+        if self.overlay_shown.swap(show, Ordering::SeqCst) == show {
+            return;
+        }
+        if !show {
+            if let Some(window) = self.app.get_webview_window(OVERLAY_LABEL) {
+                if let Err(err) = window.destroy() {
+                    eprintln!("valoradar: overlay teardown failed: {err}");
+                }
+            }
+            return;
+        }
+        let Some(window) = self.overlay_window() else {
+            return;
+        };
+        self.place_overlay();
+        if let Err(err) = window.set_ignore_cursor_events(settings.overlay_click_through) {
+            eprintln!("valoradar: overlay click-through failed: {err}");
+        }
+        if let Err(err) = window.show() {
+            eprintln!("valoradar: overlay show failed: {err}");
+        }
+    }
+
+    /// Returns the overlay webview, building it on first use.
+    ///
+    /// Built in Rust rather than declared in `tauri.conf.json` so it can be
+    /// created and dropped per match; the builder repeats the window config
+    /// (transparent, frameless, always on top, no focus, never visible before
+    /// it is docked).
+    fn overlay_window(&self) -> Option<WebviewWindow> {
+        if let Some(window) = self.app.get_webview_window(OVERLAY_LABEL) {
+            return Some(window);
+        }
+        let built = WebviewWindowBuilder::new(
+            &self.app,
+            OVERLAY_LABEL,
+            WebviewUrl::App(OVERLAY_ROUTE.into()),
+        )
+        .title("Valoradar Overlay")
+        .inner_size(OVERLAY_SIZE.0, OVERLAY_SIZE.1)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .focused(false)
+        .visible(false)
+        .build();
+        match built {
+            Ok(window) => Some(window),
+            Err(err) => {
+                eprintln!("valoradar: overlay creation failed: {err}");
+                None
+            }
+        }
+    }
+
+    /// Docks the overlay to the configured corner of the primary monitor.
+    ///
+    /// Physical pixels + monitor scale factor, so it is correct on hidpi
+    /// displays and stays clear of the game's own HUD.
+    pub fn place_overlay(&self) {
+        let Some(window) = self.app.get_webview_window(OVERLAY_LABEL) else {
+            return;
+        };
+        let Ok(Some(monitor)) = window.primary_monitor() else {
+            return;
+        };
+        let Ok(size) = window.outer_size() else {
+            return;
+        };
+        let (dock_right, dock_bottom) = {
+            let settings = read(&self.settings);
+            let corner = settings.overlay_corner.as_str();
+            (corner.ends_with("right"), corner.starts_with("bottom"))
+        };
+        let margin = (18.0 * monitor.scale_factor()) as i32;
+        let area = monitor.position();
+        let screen = monitor.size();
+        let width = i32::try_from(size.width).unwrap_or_default();
+        let height = i32::try_from(size.height).unwrap_or_default();
+        let x = if dock_right {
+            area.x + i32::try_from(screen.width).unwrap_or_default() - width - margin
+        } else {
+            area.x + margin
+        };
+        let y = if dock_bottom {
+            area.y + i32::try_from(screen.height).unwrap_or_default() - height - margin
+        } else {
+            area.y + margin
+        };
+        if let Err(err) = window.set_position(tauri::PhysicalPosition::new(x, y)) {
+            eprintln!("valoradar: overlay positioning failed: {err}");
+        }
+    }
+
+    /// Resets the overlay state so the next [`Shared::apply_overlay`] re-applies.
+    pub fn invalidate_overlay(&self) {
+        let snapshot = self.snapshot();
+        let settings = self.settings();
+        let show = settings.overlay_enabled && snapshot.phase.is_gameplay();
+        self.overlay_shown.store(!show, Ordering::SeqCst);
+    }
+
+    /// Diagnostics for the dashboard footer.
+    pub fn diagnostics(&self) -> Diagnostics {
+        let snapshot = self.snapshot();
+        let settings = self.settings();
+        Diagnostics {
+            mode: self.mode.to_string(),
+            phase: snapshot.phase,
+            requests: self.http.request_count(),
+            cache_entries: self.cache.len(),
+            assets_ready: read(&self.assets).fetched_at > 0,
+            client_version: self.client_version(),
+            note: snapshot.note,
+            poll_ms: match snapshot.phase {
+                Phase::AgentSelect => settings.poll_agent_select_ms,
+                Phase::InMatch => settings.poll_match_ms,
+                Phase::Menu | Phase::Offline => settings.poll_menu_ms,
+            },
+            uptime_secs: unix_now() - self.started_at,
+            asset_errors: read(&self.asset_errors).clone(),
+        }
+    }
+}
+
+fn build_view(
+    player: &RosterPlayer,
+    rank: Option<RankInfo>,
+    recent: Option<RecentStats>,
+    assets: &Assets,
+    self_puuid: &str,
+) -> PlayerView {
+    let agent = assets.agent(&player.agent);
+    let tier = rank.as_ref().map(|info| info.tier).unwrap_or_default();
+    let tier_asset = assets.tier(tier);
+    let level = rank.as_ref().map(|info| info.level).unwrap_or(player.level);
+    let known = rank.is_some();
+    let recent = recent.unwrap_or_default();
+    PlayerView {
+        puuid: player.puuid.clone(),
+        name: player.name.clone(),
+        tag: player.tag.clone(),
+        ally: player.ally,
+        agent: agent.name,
+        agent_icon: agent.icon,
+        level,
+        rank_tier: tier,
+        rank_name: if known {
+            tier_asset.name
+        } else {
+            String::new()
+        },
+        rank_icon: if known {
+            tier_asset.icon
+        } else {
+            String::new()
+        },
+        rank_color: tier_asset.color,
+        peak_name: rank
+            .as_ref()
+            .map(|info| assets.tier(info.peak).name)
+            .unwrap_or_default(),
+        rr: rank.as_ref().map_or(0, |info| info.rr),
+        rr_delta: rank.as_ref().map_or(0, |info| info.delta),
+        kd: recent.kd(),
+        win_rate: recent.win_rate(),
+        hs_pct: recent.hs_pct(),
+        kills: recent.kills,
+        deaths: recent.deaths,
+        assists: recent.assists,
+        matches: recent.matches,
+        known,
+        is_self: !self_puuid.is_empty() && player.puuid == self_puuid,
+    }
+}
+
+/// Lock helpers that keep working after a poisoned lock instead of panicking.
+pub fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// See [`read`].
+pub fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// See [`read`].
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Formats a K/D for the UI, keeping one decimal.
+pub fn format_kd(kills: u32, deaths: u32) -> f64 {
+    if deaths == 0 {
+        return f64::from(kills);
+    }
+    round_one(f64::from(kills) / f64::from(deaths))
+}
+
+/// Serialisable settings payload for the settings screen.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Meta {
+    /// Supported regions.
+    pub regions: Vec<RegionOption>,
+    /// Current region id.
+    pub region: String,
+    /// `live` or `mock`.
+    pub mode: String,
+    /// App version.
+    pub version: String,
+}
+
+/// One region choice in the settings screen.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegionOption {
+    /// Region id.
+    pub id: String,
+    /// Human label.
+    pub label: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::roster::Team;
+
+    fn player(puuid: &str, ally: bool) -> RosterPlayer {
+        RosterPlayer {
+            puuid: puuid.to_string(),
+            name: format!("Name{puuid}"),
+            tag: "EUW".to_string(),
+            team: if ally { Team::Blue } else { Team::Red },
+            ally,
+            agent: String::new(),
+            incognito: false,
+            level: 5,
+        }
+    }
+
+    #[test]
+    fn phase_labels_and_gameplay_flag() {
+        assert!(Phase::AgentSelect.is_gameplay());
+        assert!(Phase::InMatch.is_gameplay());
+        assert!(!Phase::Menu.is_gameplay());
+        assert!(!Phase::Offline.is_gameplay());
+        assert_eq!(Phase::InMatch.label(), "in match");
+        assert_eq!(Phase::default(), Phase::Offline);
+    }
+
+    #[test]
+    fn player_view_marks_unknown_stats() {
+        let assets = Assets::default();
+        let view = build_view(&player("p", true), None, None, &assets, "p");
+        assert!(view.ally);
+        assert!(view.is_self);
+        assert!(!view.known);
+        assert!(view.rank_name.is_empty());
+        assert_eq!(view.level, 5, "falls back to the roster level");
+        assert_eq!(view.kd, 0.0);
+    }
+
+    #[test]
+    fn player_view_uses_rank_and_recent_stats() {
+        let assets = Assets::default();
+        let rank = RankInfo {
+            tier: 16,
+            rr: 42,
+            delta: 18,
+            peak: 18,
+            wins: 3,
+            level: 100,
+        };
+        let recent = RecentStats {
+            matches: 5,
+            wins: 3,
+            kills: 80,
+            deaths: 60,
+            headshots: 40,
+            bodyshots: 120,
+            legshots: 40,
+            assists: 20,
+        };
+        let view = build_view(
+            &player("p", false),
+            Some(rank),
+            Some(recent),
+            &assets,
+            "other",
+        );
+        assert!(view.known);
+        assert_eq!(view.rank_tier, 16);
+        assert_eq!(view.rank_name, "Platinum 2");
+        assert_eq!(view.level, 100);
+        assert_eq!(view.kd, 1.3);
+        assert_eq!(view.win_rate, 60.0);
+        assert_eq!(view.hs_pct, 20.0);
+        assert!(!view.is_self);
+    }
+
+    #[test]
+    fn format_kd_never_divides_by_zero() {
+        assert_eq!(format_kd(10, 0), 10.0);
+        assert_eq!(format_kd(10, 4), 2.5);
+        assert_eq!(format_kd(0, 0), 0.0);
+    }
+}

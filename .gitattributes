@@ -1,0 +1,6 @@
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.json text eol=lf
+*.lock text eol=lf linguist-generated

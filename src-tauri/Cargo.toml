@@ -1,0 +1,51 @@
+[package]
+name = "valoradar"
+version = "0.1.0"
+description = "Read-only Valorant live match tracker"
+authors = ["Valoradar contributors"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.77"
+repository = "https://github.com/valoradar/valoradar"
+
+[lib]
+name = "valoradar_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "rustls-tls",
+    "gzip",
+    "charset",
+] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "fs", "macros"] }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+incremental = false
+
+[profile.dev]
+# Keep dev builds responsive without inflating the release footprint.
+opt-level = 0
+debug = 1
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
+unwrap_used = "warn"
+expect_used = "warn"

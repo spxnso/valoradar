@@ -1,0 +1,138 @@
+//! Tauri commands. The frontend is read-only: it never builds a URL, never sees
+//! a token, and every value it renders was produced and sanitised in Rust.
+
+use std::sync::Arc;
+
+use tauri::{Manager, State};
+
+use crate::endpoints;
+use crate::error::Error;
+use crate::profile;
+use crate::settings::Settings;
+use crate::shared::{read, write, Diagnostics, Meta, Profile, RegionOption, Shared, Snapshot};
+
+/// Managed state wrapper.
+pub struct AppState(pub Arc<Shared>);
+
+impl AppState {
+    /// Accessor used by the setup hook and the exit handler.
+    pub fn shared(&self) -> Arc<Shared> {
+        Arc::clone(&self.0)
+    }
+}
+
+/// Current snapshot (used on mount; updates arrive as events).
+#[tauri::command]
+pub async fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
+    Ok(state.0.snapshot())
+}
+
+/// Current own profile.
+#[tauri::command]
+pub async fn get_profile(state: State<'_, AppState>) -> Result<Profile, String> {
+    Ok(state.0.profile())
+}
+
+/// Forces a profile refresh (manual refresh button).
+#[tauri::command]
+pub async fn refresh_profile(state: State<'_, AppState>) -> Result<Profile, String> {
+    let shared = state.shared();
+    if shared.mode == "mock" {
+        crate::mock::publish_profile(&shared);
+        crate::mock::seed_all(&shared);
+        shared.rebuild_roster();
+        return Ok(shared.profile());
+    }
+    match profile::refresh(&shared).await {
+        Ok(()) => Ok(shared.profile()),
+        Err(err) => Err(err.kind().to_string()),
+    }
+}
+
+/// Current settings.
+#[tauri::command]
+pub async fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
+    Ok(state.0.settings())
+}
+
+/// Applies and persists new settings.
+#[tauri::command]
+pub async fn set_settings(
+    settings: Settings,
+    state: State<'_, AppState>,
+) -> Result<Settings, String> {
+    let shared = state.shared();
+    let settings = settings.sanitized();
+    let previous = shared.settings();
+    *write(&shared.settings) = settings.clone();
+    if let Err(err) = crate::settings::save(&shared.data_dir.join("settings.json"), &settings) {
+        eprintln!("valoradar: settings save failed: {err}");
+        return Err(err.kind().to_string());
+    }
+    if previous.region_changed(&settings) {
+        // Remote tokens are region agnostic but cached rosters are not.
+        write(&shared.auth).expire_tokens();
+        shared.publish(|snapshot| {
+            snapshot.roster.clear();
+            snapshot.note = "region changed".to_string();
+        });
+        shared.rebuild_roster();
+    }
+    shared.invalidate_overlay();
+    shared.apply_overlay();
+    Ok(settings)
+}
+
+/// Region list and build information for the settings screen.
+#[tauri::command]
+pub async fn get_meta(state: State<'_, AppState>) -> Result<Meta, String> {
+    let settings = state.0.settings();
+    Ok(Meta {
+        regions: endpoints::REGIONS
+            .iter()
+            .map(|region| RegionOption {
+                id: region.id.to_string(),
+                label: region.label.to_string(),
+            })
+            .collect(),
+        region: settings.region,
+        mode: state.0.mode.to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    })
+}
+
+/// Request counter, cache size and current poll interval.
+#[tauri::command]
+pub async fn get_diagnostics(state: State<'_, AppState>) -> Result<Diagnostics, String> {
+    Ok(state.0.diagnostics())
+}
+
+/// Tears the overlay webview down; used by the "hide overlay" control.
+#[tauri::command]
+pub async fn hide_overlay(state: State<'_, AppState>) -> Result<(), String> {
+    let shared = state.shared();
+    if let Some(window) = shared.app.get_webview_window(crate::shared::OVERLAY_LABEL) {
+        window.destroy().map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+/// Flushes the persistent cache to disk (called on window close).
+#[tauri::command]
+pub async fn flush_cache(state: State<'_, AppState>) -> Result<(), String> {
+    let shared = state.shared();
+    shared
+        .cache
+        .flush(crate::util::unix_now())
+        .map_err(|err| err.kind().to_string())
+}
+
+/// Runs the profile refresh once and reports whether it succeeded.
+pub async fn refresh_once(shared: &Arc<Shared>) -> Result<(), Error> {
+    profile::refresh(shared).await
+}
+
+/// Convenience used by the mock driver and tests: re-read the raw roster.
+pub fn current_roster_len(shared: &Shared) -> usize {
+    read(&shared.raw_roster).len()
+}
