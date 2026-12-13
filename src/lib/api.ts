@@ -24,5 +24,8 @@ export const saveOverlayPosition = () => invoke<void>("save_overlay_position");
 /** Event names emitted by the Rust side. */
 export const SNAPSHOT_EVENT = "valoradar://snapshot";
 export const PROFILE_EVENT = "valoradar://profile";
-/** Rust asks the overlay to fade out before it destroys the window. */
-export const OVERLAY_HIDE_EVENT = "valoradar://overlay-hide";
+/**
+ * Rust drives the hold-to-look panel: `true` while the scoreboard key is down,
+ * `false` the moment it is released. The window is hidden after the fade.
+ */
+export const OVERLAY_VISIBILITY_EVENT = "valoradar://overlay-visibility";

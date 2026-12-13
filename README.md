@@ -22,14 +22,15 @@ to be near zero.
 
 ## Features
 
-* Agent select and live-match overlay with all 10 players: agent portrait, Riot
-  ID, rank badge + RR (+ last-game delta), account level, K/D over the last five
-  games and win rate, allies above and enemies below. An incognito opponent has no
-  Riot ID, so the agent they locked is shown instead.
+* **Hold-to-look overlay** (default Tab, rebindable): all 10 players appear while
+  the scoreboard key is held and vanish when it is released, exactly like the
+  game's own scoreboard. Agent portrait, Riot ID, rank badge + RR, account level,
+  K/D over the last five games and win rate, allies above and enemies below. An
+  incognito opponent has no Riot ID, so the agent they locked is shown instead.
 * Dashboard with your own profile: rank, RR, peak, season wins, K/D, headshot
   rate, an RR graph, recent match history and settings.
 * Region selection (EU / NA / AP / KR / BR / LATAM / PBE), overlay on/off,
-  click-through on/off, screen corner, poll intervals.
+  scoreboard key, click-through on/off, screen corner, poll intervals.
 * Persistent per-PUUID cache: meeting the same player again costs zero requests.
 * `--mock` mode: the whole UI works with fake lockfile/session/roster/MMR data,
   no Valorant client needed.
@@ -165,9 +166,13 @@ Design rules (enforced in review, see `AGENTS.md`):
   TTL, recent form 6 h TTL, unused entries pruned after 14 days).
 * **Frontend:** no timers, no polling, `memo` everywhere, unchanged players keep
   object identity, hidden windows defer every notification.
-* **Overlay window:** does not exist in the menu at all. The webview is built the
-  moment agent select starts and **destroyed** when the phase leaves the match,
-  so an idle Valoradar runs a single WebView2 and the overlay costs nothing.
+* **Overlay window:** does not exist in the menu at all. The webview is built
+  hidden when agent select starts, shown only while the scoreboard key is held and
+  **destroyed** when the phase leaves the match, so an idle Valoradar runs a single
+  WebView2 and a panel that is not being looked at costs nothing.
+* **Passive key observation:** `hotkey` installs one `WH_KEYBOARD_LL` hook that
+  returns `CallNextHookEx`, so VALORANT still receives every keystroke — the game's
+  own scoreboard keeps working and nothing is ever synthesized.
 * **Two HTTP clients for the whole process**, keep-alive reuse, TLS verification
   disabled only for `127.0.0.1`.
 
@@ -245,6 +250,9 @@ lobby frames) — see the reference list in `design-tokens.css`:
   scaled by screen height) clear, so a saved position can never cover it. Content
   that exceeds the height budget condenses (fewer columns) instead of growing.
 * **Motion** — a single 150 ms fade on show and hide. Nothing pulses or glows.
+* **Behaviour** — hold the scoreboard key to look, release to hide; the window is
+  invisible (and not composited) the rest of the time. The key is rebindable in
+  Settings; the hook only observes it, it never consumes it.
 * **Missing data** — a muted dash. The one substitution: an incognito opponent has
   no Riot ID, so their **agent name** stands in for it, rendered muted.
 * **Proof** — [`docs/compare-1306.png`](docs/compare-1306.png) puts the client's

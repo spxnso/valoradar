@@ -116,6 +116,11 @@ alternative.
   fixed so values swap in place and the panel never shifts.
 * **No animation except one 150 ms fade** on show and hide
   (`--vr-fade-ms`, `Shared::fade_out_overlay`). Nothing pulses, bounces or glows.
+* **Hold to look.** The overlay is visible only while the scoreboard key is down
+  (`Shared::overlay_visible`). The key is observed with a passive low-level hook
+  in `hotkey` — never `RegisterHotKey`/`tauri-plugin-global-shortcut`, because that
+  consumes the keystroke and would break the game's own scoreboard. Nothing may
+  synthesize input; the hook callback must stay allocation-free.
 * **Missing data renders a muted dash**, never an empty cell or a placeholder
   icon. The one exception: an incognito player has no Riot ID, so the agent name
   stands in for it (`PlayerView.incognito`, muted styling).
@@ -127,7 +132,7 @@ alternative.
 
 
 * Rust modules are single-purpose: `lockfile`, `auth`, `state`, `roster`,
-  `stats`, `cache`, `assets`, `profile`, `settings`, `shared`, `mock`,
+  `stats`, `cache`, `assets`, `profile`, `settings`, `shared`, `hotkey`, `mock`,
   `commands`, `endpoints`, `http`, `wire`, `error`, `util`.
 * Prefer `&str`/`&Value` in parsers and return owned view structs; parsers are
   pure functions so they can be unit-tested with JSON fixtures inline.

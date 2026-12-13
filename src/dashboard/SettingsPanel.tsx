@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
+import { hotkeyLabel, hotkeyName } from "../lib/hotkey";
 import type { Diagnostics, Meta, Settings } from "../lib/types";
 
 /** Mirrors `overlay_ui::DEFAULT_TOP` / `DEFAULT_RIGHT` in Rust. */
@@ -31,6 +32,30 @@ export const SettingsPanel = memo(function SettingsPanel({
   onRefresh,
   busy,
 }: SettingsPanelProps) {
+  const [capturing, setCapturing] = useState(false);
+
+  // Rebinding grabs one physical key from the dashboard only; nothing is
+  // registered system-wide and nothing is ever sent to the game.
+  useEffect(() => {
+    if (!capturing) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.code === "Escape") {
+        setCapturing(false);
+        return;
+      }
+      const name = hotkeyName(event.code);
+      if (!name) return;
+      setCapturing(false);
+      onChange({ overlayHotkey: name });
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [capturing, onChange]);
+
+  const startCapture = useCallback(() => setCapturing(true), []);
+
   return (
     <section className="card settings-card">
       <h2 className="card-title">Settings</h2>
@@ -60,6 +85,25 @@ export const SettingsPanel = memo(function SettingsPanel({
         />
         <span>Show the overlay during agent select and matches</span>
       </label>
+
+      <div className="field">
+        <span className="field-label">Scoreboard key</span>
+        <div className="field-row field-row--hotkey">
+          <button
+            type="button"
+            className={capturing ? "button" : "button ghost"}
+            onClick={startCapture}
+          >
+            {capturing ? "Press a key…" : hotkeyLabel(settings.overlayHotkey)}
+          </button>
+          <span className="field-hint">
+            Hold this key to show the overlay, release to hide it — the panel
+            behaves like the game&apos;s own scoreboard. Tab by default; pick
+            whatever your scoreboard is bound to. VALORADAR only observes the key
+            locally: it never sends input and never takes focus from the game.
+          </span>
+        </div>
+      </div>
 
       <label className="switch">
         <input
@@ -177,6 +221,8 @@ export const DiagnosticsBar = memo(function DiagnosticsBar({
       <span>{diagnostics.phase}</span>
       <span>{diagnostics.requests} requests</span>
       <span>{diagnostics.pollMs} ms poll</span>
+      <span>{diagnostics.hotkey}</span>
+      <span>{diagnostics.overlayVisible ? "overlay shown" : "overlay hidden"}</span>
       <span>{diagnostics.cacheEntries} cached players</span>
       <span>{diagnostics.assetsReady ? "assets ready" : "assets pending"}</span>
       {diagnostics.assetErrors.length > 0 ? (

@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
@@ -33,8 +33,9 @@ use crate::util::{round_one, unix_now};
 pub const SNAPSHOT_EVENT: &str = "valoradar://snapshot";
 /// Event carrying a [`Profile`].
 pub const PROFILE_EVENT: &str = "valoradar://profile";
-/// Event telling the overlay to fade out before the window is destroyed.
-pub const OVERLAY_HIDE_EVENT: &str = "valoradar://overlay-hide";
+/// Event telling the overlay whether the panel should be on screen. Carries a
+/// `bool`: `true` on key down, `false` when the key is released.
+pub const OVERLAY_VISIBILITY_EVENT: &str = "valoradar://overlay-visibility";
 
 /// How often the cache file is written while the app runs.
 pub const CACHE_FLUSH_INTERVAL_SECS: u64 = 30;
@@ -267,6 +268,10 @@ pub struct Diagnostics {
     pub poll_ms: u64,
     /// Seconds since start.
     pub uptime_secs: i64,
+    /// Scoreboard key the overlay is bound to.
+    pub hotkey: String,
+    /// True while the panel is on screen (scoreboard key held).
+    pub overlay_visible: bool,
     /// Non-fatal asset fetch problems.
     pub asset_errors: Vec<String>,
 }
@@ -299,8 +304,14 @@ pub struct Shared {
     pub generation: AtomicU64,
     /// PUUIDs already attempted in the current generation.
     pub attempted: Mutex<HashSet<String>>,
-    /// Overlay visibility last applied.
+    /// The overlay window exists for the current phase.
+    pub overlay_active: AtomicBool,
+    /// The overlay window is on screen right now.
     pub overlay_shown: AtomicBool,
+    /// True while the scoreboard key is held down.
+    pub hotkey_down: AtomicBool,
+    /// 1-based index of the configured scoreboard key in `hotkey::BINDINGS`.
+    pub hotkey_target: AtomicU32,
     /// Client version for `X-Riot-ClientVersion`.
     pub client_version: RwLock<String>,
     /// Asset fetch problems.
@@ -327,6 +338,7 @@ impl Shared {
             assets.agents = crate::assets::fallback_agents();
         }
         let settings = crate::settings::load(&data_dir.join("settings.json"));
+        let hotkey_target = crate::hotkey::target(&settings.overlay_hotkey);
         let client_version = if assets.client_version.is_empty() {
             crate::endpoints::CLIENT_VERSION_FALLBACK.to_string()
         } else {
@@ -352,7 +364,10 @@ impl Shared {
             raw_roster: RwLock::new(Vec::new()),
             generation: AtomicU64::new(0),
             attempted: Mutex::new(HashSet::new()),
+            overlay_active: AtomicBool::new(false),
             overlay_shown: AtomicBool::new(false),
+            hotkey_down: AtomicBool::new(false),
+            hotkey_target: AtomicU32::new(hotkey_target),
             client_version: RwLock::new(client_version),
             asset_errors: RwLock::new(Vec::new()),
             started_at: unix_now(),
@@ -523,47 +538,87 @@ impl Shared {
         });
     }
 
-    /// Shows the overlay for the current phase, or tears it down again.
+    /// Applies the overlay's visibility for the current phase and key state.
     ///
-    /// The overlay webview does not exist until a match starts and is
-    /// **destroyed**, not hidden, as soon as the phase leaves agent select and
-    /// the match: a WebView2 instance costs well over 100 MB of private memory,
-    /// so in the menu Valoradar runs exactly one webview. It is docked under the
-    /// game's kill feed before it appears, so it never lands on the game's own HUD.
+    /// The webview exists only while a match or agent select is on and the
+    /// overlay is enabled; it is created hidden so the first Tab press has
+    /// nothing to wait for, shown while the scoreboard key is held and hidden
+    /// again the moment it is released. Outside a game it is **destroyed**, not
+    /// hidden: a WebView2 instance costs over 100 MB of private memory, so in the
+    /// menu Valoradar runs exactly one webview. It is docked under the game's kill
+    /// feed before it ever appears, so it never lands on the game's own HUD.
     pub fn apply_overlay(self: &Arc<Self>) {
         let snapshot = self.snapshot();
         let settings = self.settings();
-        let show = settings.overlay_enabled && snapshot.phase.is_gameplay();
-        if self.overlay_shown.swap(show, Ordering::SeqCst) == show {
+        if !overlay_window_wanted(settings.overlay_enabled, snapshot.phase) {
+            self.teardown_overlay();
             return;
         }
-        if !show {
-            self.fade_out_overlay();
-            return;
-        }
+        let existed = self.app.get_webview_window(OVERLAY_LABEL).is_some();
         let Some(window) = self.overlay_window() else {
             return;
         };
+        self.overlay_active.store(true, Ordering::SeqCst);
+        if !existed {
+            self.place_overlay();
+        }
+        let visible = overlay_visible(
+            self.hotkey_down.load(Ordering::SeqCst),
+            snapshot.phase,
+            settings.overlay_enabled,
+            snapshot.roster.len(),
+        );
+        if self.overlay_shown.swap(visible, Ordering::SeqCst) == visible {
+            return;
+        }
+        if !visible {
+            self.fade_out_overlay();
+            return;
+        }
+        // Geometry can change between presses (resolution, dragged position),
+        // so it is re-derived every time the panel is about to appear.
         self.place_overlay();
         if let Err(err) = window.set_ignore_cursor_events(settings.overlay_click_through) {
             eprintln!("valoradar: overlay click-through failed: {err}");
         }
+        // Show first, then tell the frontend: the 150 ms fade starts on a window
+        // that is already visible instead of being clipped by the show call.
         if let Err(err) = window.show() {
             eprintln!("valoradar: overlay show failed: {err}");
+            self.overlay_shown.store(false, Ordering::SeqCst);
+            return;
+        }
+        if let Err(err) = window.emit(OVERLAY_VISIBILITY_EVENT, true) {
+            eprintln!("valoradar: overlay show event failed: {err}");
         }
     }
 
-    /// Fades the panel out, then destroys the webview.
+    /// Records a scoreboard-key transition; cheap when nothing changed, since
+    /// the hook fires on every repeat of a held key.
+    pub fn on_hotkey(self: &Arc<Self>, down: bool) {
+        if self.hotkey_down.swap(down, Ordering::SeqCst) == down {
+            return;
+        }
+        self.apply_overlay();
+    }
+
+    /// Points the hook at a new key, validating it against the bindable table.
+    pub fn apply_hotkey(&self, name: &str) {
+        self.hotkey_target
+            .store(crate::hotkey::target(name), Ordering::SeqCst);
+    }
+
+    /// Fades the panel out, then hides the window.
     ///
     /// 150 ms is the overlay's only animation. The delay lives here, in Rust, so
-    /// the frontend never owns a timer; if agent select starts again mid-fade the
-    /// teardown is skipped and the same window is reused.
+    /// the frontend never owns a timer; pressing the key again mid-fade keeps the
+    /// window up and reuses it.
     fn fade_out_overlay(self: &Arc<Self>) {
         let Some(window) = self.app.get_webview_window(OVERLAY_LABEL) else {
             return;
         };
-        if let Err(err) = window.emit(OVERLAY_HIDE_EVENT, ()) {
-            eprintln!("valoradar: overlay fade-out failed: {err}");
+        if let Err(err) = window.emit(OVERLAY_VISIBILITY_EVENT, false) {
+            eprintln!("valoradar: overlay hide event failed: {err}");
         }
         let shared = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
@@ -572,11 +627,24 @@ impl Shared {
                 return;
             }
             if let Some(window) = shared.app.get_webview_window(OVERLAY_LABEL) {
-                if let Err(err) = window.destroy() {
-                    eprintln!("valoradar: overlay teardown failed: {err}");
+                if let Err(err) = window.hide() {
+                    eprintln!("valoradar: overlay hide failed: {err}");
                 }
             }
         });
+    }
+
+    /// Drops the webview when the phase leaves the game.
+    pub fn teardown_overlay(self: &Arc<Self>) {
+        if !self.overlay_active.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        self.overlay_shown.store(false, Ordering::SeqCst);
+        if let Some(window) = self.app.get_webview_window(OVERLAY_LABEL) {
+            if let Err(err) = window.destroy() {
+                eprintln!("valoradar: overlay teardown failed: {err}");
+            }
+        }
     }
 
     /// Returns the overlay webview, building it on first use.
@@ -674,10 +742,9 @@ impl Shared {
 
     /// Resets the overlay state so the next [`Shared::apply_overlay`] re-applies.
     pub fn invalidate_overlay(&self) {
-        let snapshot = self.snapshot();
-        let settings = self.settings();
-        let show = settings.overlay_enabled && snapshot.phase.is_gameplay();
-        self.overlay_shown.store(!show, Ordering::SeqCst);
+        // Forces the next `apply_overlay` to re-run its transition, so changed
+        // settings (click-through, hotkey, margins) are applied immediately.
+        self.overlay_shown.store(false, Ordering::SeqCst);
     }
 
     /// Diagnostics for the dashboard footer.
@@ -698,6 +765,13 @@ impl Shared {
                 Phase::Menu | Phase::Offline => settings.poll_menu_ms,
             },
             uptime_secs: unix_now() - self.started_at,
+            hotkey: settings.overlay_hotkey.clone(),
+            overlay_visible: overlay_visible(
+                self.hotkey_down.load(Ordering::SeqCst),
+                snapshot.phase,
+                settings.overlay_enabled,
+                snapshot.roster.len(),
+            ),
             asset_errors: read(&self.asset_errors).clone(),
         }
     }
@@ -759,6 +833,20 @@ fn build_view(
         known,
         is_self: !self_puuid.is_empty() && player.puuid == self_puuid,
     }
+}
+
+/// True when the overlay webview should exist at all for this phase.
+///
+/// Outside a game there is no window: the WebView2 process would otherwise cost
+/// over 100 MB of private memory while the player sits in the menu.
+pub fn overlay_window_wanted(enabled: bool, phase: Phase) -> bool {
+    enabled && phase.is_gameplay()
+}
+
+/// Hold-to-look semantics: the panel is on screen only while the scoreboard key
+/// is held, a game is on, and there is something to show.
+pub fn overlay_visible(hotkey_down: bool, phase: Phase, enabled: bool, roster_len: usize) -> bool {
+    hotkey_down && roster_len > 0 && overlay_window_wanted(enabled, phase)
 }
 
 /// Lock helpers that keep working after a poisoned lock instead of panicking.
@@ -912,5 +1000,36 @@ mod tests {
         assert_eq!(format_kd(10, 0), 10.0);
         assert_eq!(format_kd(10, 4), 2.5);
         assert_eq!(format_kd(0, 0), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod overlay_visibility_tests {
+    use super::{overlay_visible, overlay_window_wanted, Phase};
+
+    #[test]
+    fn the_overlay_only_shows_while_the_key_is_held() {
+        assert!(!overlay_visible(false, Phase::InMatch, true, 10));
+        assert!(overlay_visible(true, Phase::InMatch, true, 10));
+        assert!(overlay_visible(true, Phase::AgentSelect, true, 10));
+    }
+
+    #[test]
+    fn the_key_does_nothing_outside_a_game() {
+        for phase in [Phase::Offline, Phase::Menu] {
+            assert!(!overlay_visible(true, phase, true, 10));
+            assert!(!overlay_window_wanted(true, phase));
+        }
+    }
+
+    #[test]
+    fn a_disabled_overlay_never_shows() {
+        assert!(!overlay_visible(true, Phase::InMatch, false, 10));
+        assert!(!overlay_window_wanted(false, Phase::InMatch));
+    }
+
+    #[test]
+    fn an_empty_roster_keeps_the_panel_hidden() {
+        assert!(!overlay_visible(true, Phase::InMatch, true, 0));
     }
 }

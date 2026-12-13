@@ -5,6 +5,7 @@
 //! * [`lockfile`] - locate/parse the client lockfile, poll for port changes.
 //! * [`auth`] - local session + entitlements tokens, refreshed on expiry.
 //! * [`state`] - the adaptive polling engine (offline/menu/agent-select/match).
+//! * [`hotkey`] - passive scoreboard-key hook (hold to show, never consumes).
 //! * [`roster`] - pregame/core-game roster parsing and ally/enemy split.
 //! * [`stats`] - rank, RR, K/D and HS% parsing.
 //! * [`cache`] - per-PUUID cache with TTL, persisted atomically.
@@ -25,6 +26,7 @@ pub mod cache;
 pub mod commands;
 pub mod endpoints;
 pub mod error;
+pub mod hotkey;
 pub mod http;
 pub mod lockfile;
 pub mod mock;
@@ -73,6 +75,10 @@ pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
 
             // No overlay webview at startup: `Shared::apply_overlay` builds it
             // when agent select begins and destroys it again afterwards.
+
+            // Passive scoreboard-key hook: shows the overlay only while the
+            // player holds their scoreboard key, and never consumes it.
+            hotkey::start(Arc::clone(&shared));
 
             tauri::async_runtime::spawn(load_assets(Arc::clone(&shared)));
             if mock {

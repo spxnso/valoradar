@@ -78,6 +78,8 @@ pub async fn set_settings(
         });
         shared.rebuild_roster();
     }
+    // Re-point the passive hook at the (validated) key before re-applying.
+    shared.apply_hotkey(&settings.overlay_hotkey);
     shared.invalidate_overlay();
     shared.apply_overlay();
     Ok(settings)
@@ -139,9 +141,7 @@ pub async fn save_overlay_position(state: State<'_, AppState>) -> Result<(), Str
 #[tauri::command]
 pub async fn hide_overlay(state: State<'_, AppState>) -> Result<(), String> {
     let shared = state.shared();
-    if let Some(window) = shared.app.get_webview_window(crate::shared::OVERLAY_LABEL) {
-        window.destroy().map_err(|err| err.to_string())?;
-    }
+    shared.teardown_overlay();
     Ok(())
 }
 

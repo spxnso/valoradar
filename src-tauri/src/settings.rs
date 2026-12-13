@@ -29,6 +29,8 @@ pub struct Settings {
     pub overlay_enabled: bool,
     /// Let mouse clicks pass through the overlay window.
     pub overlay_click_through: bool,
+    /// Key held down to show the overlay (the game's scoreboard key).
+    pub overlay_hotkey: String,
     /// Fetch K/D/A and HS% for lobby players (the request-heavy part).
     pub deep_stats: bool,
     /// Screen corner the overlay docks to: distance from the top of the screen
@@ -50,6 +52,7 @@ impl Default for Settings {
             region: endpoints::DEFAULT_REGION.to_string(),
             overlay_enabled: true,
             overlay_click_through: true,
+            overlay_hotkey: crate::hotkey::DEFAULT_KEY.to_string(),
             deep_stats: true,
             overlay_top: overlay_ui::DEFAULT_TOP,
             overlay_right: overlay_ui::DEFAULT_RIGHT,
@@ -67,6 +70,10 @@ impl Settings {
             self.region = endpoints::DEFAULT_REGION.to_string();
         }
         self.region.make_ascii_lowercase();
+        // A key that cannot be bound silently falls back to Tab.
+        self.overlay_hotkey = crate::hotkey::canonical(&self.overlay_hotkey)
+            .unwrap_or(crate::hotkey::DEFAULT_KEY)
+            .to_string();
         self.overlay_top = self.overlay_top.min(MAX_OVERLAY_MARGIN);
         self.overlay_right = self.overlay_right.min(MAX_OVERLAY_MARGIN);
         self.poll_menu_ms = clamp_interval_ms(self.poll_menu_ms);
@@ -108,6 +115,21 @@ mod tests {
         assert!(settings.overlay_click_through);
         assert_eq!(settings.overlay_top, overlay_ui::DEFAULT_TOP);
         assert_eq!(settings.overlay_right, 16);
+        assert_eq!(settings.overlay_hotkey, "Tab");
+    }
+
+    #[test]
+    fn an_unknown_hotkey_falls_back_to_tab() {
+        let settings = Settings {
+            overlay_hotkey: "Hyper".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(settings.sanitized().overlay_hotkey, "Tab");
+        let rebound = Settings {
+            overlay_hotkey: "capslock".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(rebound.sanitized().overlay_hotkey, "CapsLock");
     }
 
     #[test]

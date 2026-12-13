@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { RankBadge } from "../components/RankBadge";
 import { percent, phaseLabel, ratio } from "../lib/format";
 import { saveOverlayPosition } from "../lib/api";
-import { OVERLAY_HIDE_EVENT } from "../lib/api";
+import { OVERLAY_VISIBILITY_EVENT } from "../lib/api";
 import { useSnapshot } from "../lib/store";
 import type { PlayerView, Snapshot } from "../lib/types";
 
@@ -193,13 +193,16 @@ function usePersistPosition() {
  */
 export function Overlay() {
   const snapshot = useSnapshot();
-  const [leaving, setLeaving] = useState(false);
+  // The panel is only on screen while the scoreboard key is held. The window
+  // itself is hidden by Rust; this flag drives the 150 ms fade.
+  const [visible, setVisible] = useState(false);
 
   usePersistPosition();
 
-  // Rust asks for a fade-out, then destroys the webview 150 ms later.
   useEffect(() => {
-    const pending = listen(OVERLAY_HIDE_EVENT, () => setLeaving(true));
+    const pending = listen<boolean>(OVERLAY_VISIBILITY_EVENT, (event) =>
+      setVisible(event.payload),
+    );
     return () => {
       void pending.then((stop) => stop());
     };
@@ -219,7 +222,7 @@ export function Overlay() {
   }
 
   return (
-    <div className={`vr-root${leaving ? " is-leaving" : ""}`}>
+    <div className={`vr-root${visible ? " is-visible" : ""}`}>
       <div className="vr-panel">
         <div className="vr-panel__fill">
           <TitleBar snapshot={snapshot} />

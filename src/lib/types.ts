@@ -95,6 +95,8 @@ export interface Settings {
   region: string;
   overlayEnabled: boolean;
   overlayClickThrough: boolean;
+  /** Key held down to show the overlay (the game's scoreboard key). */
+  overlayHotkey: string;
   deepStats: boolean;
   /** Distance of the panel from the top of the screen, in CSS px. */
   overlayTop: number;
@@ -115,6 +117,10 @@ export interface Diagnostics {
   note: string;
   pollMs: number;
   uptimeSecs: number;
+  /** Scoreboard key the overlay is bound to. */
+  hotkey: string;
+  /** True while the panel is on screen. */
+  overlayVisible: boolean;
   assetErrors: string[];
 }
 

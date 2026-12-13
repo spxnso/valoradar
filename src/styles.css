@@ -185,26 +185,15 @@ select {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  animation: vr-fade-in var(--vr-fade-ms) ease-out both;
-}
-
-.vr-root.is-leaving {
-  animation: none;
+  /* Hold-to-look: the window is hidden by Rust, this only owns the fade. */
   opacity: 0;
   transition: opacity var(--vr-fade-ms) linear;
 }
 
-@keyframes vr-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+.vr-root.is-visible {
+  opacity: 1;
 }
 
-/* The outer layer paints the 1px frame; the fill sits 1px inside it so the
-   chamfer keeps its edge instead of being clipped away. */
 .vr-panel {
   position: relative;
   width: var(--vr-panel-width);
@@ -899,6 +888,11 @@ select {
   grid-template-columns: repeat(3, 1fr);
   gap: 12px;
   align-items: end;
+}
+
+.field-row--hotkey {
+  grid-template-columns: 160px 1fr;
+  align-items: center;
 }
 
 .switch {
