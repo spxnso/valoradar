@@ -28,6 +28,7 @@ pub mod error;
 pub mod http;
 pub mod lockfile;
 pub mod mock;
+pub mod overlay_ui;
 pub mod profile;
 pub mod roster;
 pub mod settings;
@@ -35,6 +36,7 @@ pub mod shared;
 pub mod state;
 pub mod stats;
 pub mod util;
+pub mod wire;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -56,6 +58,7 @@ pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
             commands::get_meta,
             commands::get_diagnostics,
             commands::hide_overlay,
+            commands::save_overlay_position,
             commands::flush_cache,
         ])
         .setup(move |app| {

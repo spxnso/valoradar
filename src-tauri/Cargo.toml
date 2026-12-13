@@ -27,7 +27,14 @@ reqwest = { version = "0.12", default-features = false, features = [
     "gzip",
     "charset",
 ] }
-tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "fs", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "fs", "macros", "net", "io-util"] }
+# Remote Riot APIs need header names in Riot's exact casing, which `reqwest`
+# cannot express (it lowercases by design). `wire` writes the request bytes over
+# these TLS primitives instead; all three crates are already in the tree through
+# `reqwest`'s rustls backend, so this adds no compiled code.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+webpki-roots = "1"
 
 [profile.release]
 panic = "abort"

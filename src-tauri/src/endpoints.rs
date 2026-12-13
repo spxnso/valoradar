@@ -78,7 +78,11 @@ pub fn is_known_region(id: &str) -> bool {
 }
 
 /// The base64 encoded `X-Riot-ClientPlatform` value (Windows PC).
-pub const CLIENT_PLATFORM: &str = "ew0KCSJwbGF0Zm9ybVR5cGUiOiAiUEMiLA0KCSJwbGF0Zm9ybU9TIjogIldpbmRvd3MiLA0KCSJwbGF0Zm9ybU9TVmVyc2lvbiI6ICIxMC4wLjE5MDQyLjEuMjU2LjY0Yml0IiwNCgkicGxhdGZvcm1DaGlwc2V0IjogIkludGVsIiwNCgkicGxhdGZvcm1EZXZpY2VJZHMiOiBbDQoJCSJXaW4xMF9HZW51aW5lSW50ZWwoUikgNjRoDQoJXQ0KfQ0K";
+///
+/// The payload must decode to bare JSON: Riot's gateway answers `400
+/// JSON_PARSE_ERROR` when the decoded document ends with whitespace, so the
+/// trailing CRLF that tools often copy along is excluded here.
+pub const CLIENT_PLATFORM: &str = "ew0KCSJwbGF0Zm9ybVR5cGUiOiAiUEMiLA0KCSJwbGF0Zm9ybU9TIjogIldpbmRvd3MiLA0KCSJwbGF0Zm9ybU9TVmVyc2lvbiI6ICIxMC4wLjE5MDQyLjEuMjU2LjY0Yml0IiwNCgkicGxhdGZvcm1DaGlwc2V0IjogIkludGVsIiwNCgkicGxhdGZvcm1EZXZpY2VJZHMiOiBbDQoJCSJXaW4xMF9HZW51aW5lSW50ZWwoUikgNjRoIg0KCV0NCn0=";
 
 /// Fallback used when the valorant-api version endpoint is unreachable. Riot
 /// accepts older client versions for player-data reads, so the app keeps
@@ -95,13 +99,29 @@ pub fn local_base(port: u16) -> String {
 
 /// Base URL of the player-data API for a region.
 pub fn pd_base(region_id: &str) -> String {
-    format!("https://pd.{}.a.pvp.net", shard_for(region_id))
+    let mut base = String::with_capacity(28);
+    base.push_str("https://");
+    base.push_str(&pd_host(region_id));
+    base
+}
+
+/// Host of the player-data API for a region.
+pub fn pd_host(region_id: &str) -> String {
+    format!("pd.{}.a.pvp.net", shard_for(region_id))
 }
 
 /// Base URL of the game-state API for a region.
 pub fn glz_base(region_id: &str) -> String {
+    let mut base = String::with_capacity(36);
+    base.push_str("https://");
+    base.push_str(&glz_host(region_id));
+    base
+}
+
+/// Host of the game-state API for a region.
+pub fn glz_host(region_id: &str) -> String {
     let spec = region(region_id);
-    format!("https://glz-{}-1.{}.a.pvp.net", spec.id, spec.shard)
+    format!("glz-{}-1.{}.a.pvp.net", spec.id, spec.shard)
 }
 
 /// Base URL of the community static asset API.
@@ -167,15 +187,49 @@ pub mod path {
     pub const COMPETITIVE_TIERS: &str = "/v1/competitivetiers";
 }
 
-/// Location of the Valorant lockfile.
+/// Classic game-scoped lockfile location.
 pub fn lockfile_path() -> PathBuf {
-    let program_data = std::env::var_os("PROGRAMDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("C:/ProgramData"));
+    let program_data = dir("PROGRAMDATA").unwrap_or_else(|| PathBuf::from("C:/ProgramData"));
     program_data
         .join("Riot Games")
         .join("Metadata")
         .join("valorant.lockfile")
+}
+
+/// Every place the client is known to publish its local API lockfile.
+///
+/// Current clients serve the whole local API from the Riot Client process and
+/// advertise it in `%LOCALAPPDATA%\Riot Games\Riot Client\Config\lockfile`; older
+/// builds wrote a game-scoped file under `%PROGRAMDATA%\Riot Games\Metadata`.
+/// The classic path stays first so it keeps precedence on installs that still
+/// write it.
+pub fn lockfile_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::with_capacity(4);
+    if let Some(program_data) = dir("PROGRAMDATA") {
+        let metadata = program_data.join("Riot Games").join("Metadata");
+        paths.push(metadata.join("valorant.lockfile"));
+        paths.push(metadata.join("riotclient.lockfile"));
+        paths.push(metadata.join("Riot Client").join("lockfile"));
+    }
+    if let Some(local) = dir("LOCALAPPDATA") {
+        paths.push(
+            local
+                .join("Riot Games")
+                .join("Riot Client")
+                .join("Config")
+                .join("lockfile"),
+        );
+    }
+    if paths.is_empty() {
+        paths.push(lockfile_path());
+    }
+    paths
+}
+
+fn dir(key: &str) -> Option<PathBuf> {
+    std::env::var_os(key)
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
 }
 
 #[cfg(test)]
@@ -250,11 +304,52 @@ mod tests {
     }
 
     #[test]
+    fn client_platform_payload_is_bare_json() {
+        use base64::Engine as _;
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(CLIENT_PLATFORM)
+            .expect("platform header must be valid base64");
+        let text = std::str::from_utf8(&decoded).expect("platform header must be UTF-8");
+        // Riot's gateway rejects a decoded document with trailing whitespace
+        // (400 JSON_PARSE_ERROR), which silently breaks every remote call.
+        assert!(
+            text.ends_with('}'),
+            "no trailing whitespace allowed: {text:?}"
+        );
+        let parsed: serde_json::Value = serde_json::from_str(text).expect("must be JSON");
+        assert_eq!(parsed["platformType"], "PC");
+        assert_eq!(parsed["platformOS"], "Windows");
+    }
+
+    #[test]
     fn lockfile_path_targets_the_client_metadata_folder() {
         let path = lockfile_path().to_string_lossy().replace('\\', "/");
         assert!(
             path.ends_with("Riot Games/Metadata/valorant.lockfile"),
             "{path}"
+        );
+    }
+
+    #[test]
+    fn lockfile_candidates_cover_both_client_layouts() {
+        let paths: Vec<String> = lockfile_paths()
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        assert_eq!(
+            paths.first().map(String::as_str),
+            Some(&*lockfile_path().to_string_lossy().replace('\\', "/")),
+            "the classic game-scoped lockfile keeps precedence: {paths:?}"
+        );
+        assert!(
+            paths
+                .iter()
+                .any(|path| path.ends_with("Riot Client/Config/lockfile")),
+            "the Riot Client lockfile must be scanned: {paths:?}"
+        );
+        assert!(
+            paths.iter().all(|path| path.ends_with("lockfile")),
+            "{paths:?}"
         );
     }
 }

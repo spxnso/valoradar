@@ -11,3 +11,7 @@ dist
 *.log
 .DS_Store
 Thumbs.db
+
+# Local design references and measurement artefacts (never shipped)
+.design/
+shots/

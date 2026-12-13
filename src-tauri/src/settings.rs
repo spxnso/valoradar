@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::endpoints;
 use crate::error::Result;
+use crate::overlay_ui;
 use crate::util::{clamp_interval_ms, read_json_file, write_json_file};
 
 /// Poll interval while in the menu (only a state probe runs).
@@ -15,10 +16,8 @@ pub const DEFAULT_AGENT_SELECT_POLL_MS: u64 = 3_000;
 /// Poll interval during a live match (state only; stats already fetched).
 pub const DEFAULT_MATCH_POLL_MS: u64 = 10_000;
 
-/// Screen corners the overlay can dock to.
-pub const OVERLAY_CORNERS: &[&str] = &["top-right", "top-left", "bottom-right", "bottom-left"];
-/// Where the overlay sits unless the user moves it.
-pub const DEFAULT_OVERLAY_CORNER: &str = "top-right";
+/// Largest overlay margin we accept, in CSS px (clamped again at placement).
+pub const MAX_OVERLAY_MARGIN: u32 = 8192;
 
 /// Everything the settings screen can change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,8 +31,11 @@ pub struct Settings {
     pub overlay_click_through: bool,
     /// Fetch K/D/A and HS% for lobby players (the request-heavy part).
     pub deep_stats: bool,
-    /// Screen corner the overlay docks to (`top-right`, `top-left`, ...).
-    pub overlay_corner: String,
+    /// Screen corner the overlay docks to: distance from the top of the screen
+    /// in CSS px. Clamped below the game's kill-feed zone when it is applied.
+    pub overlay_top: u32,
+    /// Distance from the right edge of the screen in CSS px.
+    pub overlay_right: u32,
     /// State poll interval in the menu.
     pub poll_menu_ms: u64,
     /// State poll interval during agent select.
@@ -49,7 +51,8 @@ impl Default for Settings {
             overlay_enabled: true,
             overlay_click_through: true,
             deep_stats: true,
-            overlay_corner: DEFAULT_OVERLAY_CORNER.to_string(),
+            overlay_top: overlay_ui::DEFAULT_TOP,
+            overlay_right: overlay_ui::DEFAULT_RIGHT,
             poll_menu_ms: DEFAULT_MENU_POLL_MS,
             poll_agent_select_ms: DEFAULT_AGENT_SELECT_POLL_MS,
             poll_match_ms: DEFAULT_MATCH_POLL_MS,
@@ -64,9 +67,8 @@ impl Settings {
             self.region = endpoints::DEFAULT_REGION.to_string();
         }
         self.region.make_ascii_lowercase();
-        if !OVERLAY_CORNERS.contains(&self.overlay_corner.as_str()) {
-            self.overlay_corner = DEFAULT_OVERLAY_CORNER.to_string();
-        }
+        self.overlay_top = self.overlay_top.min(MAX_OVERLAY_MARGIN);
+        self.overlay_right = self.overlay_right.min(MAX_OVERLAY_MARGIN);
         self.poll_menu_ms = clamp_interval_ms(self.poll_menu_ms);
         self.poll_agent_select_ms = clamp_interval_ms(self.poll_agent_select_ms);
         self.poll_match_ms = clamp_interval_ms(self.poll_match_ms);
@@ -104,7 +106,8 @@ mod tests {
         assert_eq!(settings.poll_match_ms, 10_000);
         assert!(settings.overlay_enabled);
         assert!(settings.overlay_click_through);
-        assert_eq!(settings.overlay_corner, "top-right");
+        assert_eq!(settings.overlay_top, overlay_ui::DEFAULT_TOP);
+        assert_eq!(settings.overlay_right, 16);
     }
 
     #[test]
@@ -147,19 +150,38 @@ mod tests {
         assert_eq!(settings.poll_menu_ms, 2_000);
         assert_eq!(settings.poll_agent_select_ms, 60_000);
         assert_eq!(settings.poll_match_ms, 4_000);
-        assert_eq!(settings.overlay_corner, "top-right", "repaired bad corner");
+        assert_eq!(settings.overlay_top, overlay_ui::DEFAULT_TOP);
     }
 
     #[test]
-    fn overlay_corner_only_accepts_known_values() {
-        for corner in OVERLAY_CORNERS {
-            let settings = Settings {
-                overlay_corner: (*corner).to_string(),
-                ..Settings::default()
-            }
-            .sanitized();
-            assert_eq!(settings.overlay_corner, *corner);
+    fn overlay_margins_are_clamped() {
+        let settings = Settings {
+            overlay_top: u32::MAX,
+            overlay_right: 200,
+            ..Settings::default()
         }
+        .sanitized();
+        assert_eq!(settings.overlay_top, MAX_OVERLAY_MARGIN);
+        assert_eq!(settings.overlay_right, 200);
+
+        // A position dragged onto the kill feed is repaired at placement time,
+        // not here, so the stored value stays where the user put it.
+        let zeroed = Settings {
+            overlay_top: 0,
+            overlay_right: 0,
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!(zeroed.overlay_top, 0);
+    }
+
+    #[test]
+    fn settings_written_before_margins_existed_still_load() {
+        let legacy = r#"{"region":"na","overlayCorner":"bottom-left","overlayEnabled":true}"#;
+        let settings: Settings = serde_json::from_str(legacy).expect("legacy settings must load");
+        assert_eq!(settings.region, "na");
+        assert_eq!(settings.overlay_top, overlay_ui::DEFAULT_TOP);
+        assert_eq!(settings.overlay_right, overlay_ui::DEFAULT_RIGHT);
     }
 
     #[test]

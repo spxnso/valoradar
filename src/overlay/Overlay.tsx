@@ -1,111 +1,197 @@
-import { memo, useMemo } from "react";
-import { AgentIcon } from "../components/AgentIcon";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import { RankBadge } from "../components/RankBadge";
-import { deltaLabel, percent, phaseLabel, ratio, riotId } from "../lib/format";
-import type { PlayerView, Snapshot } from "../lib/types";
+import { percent, phaseLabel, ratio } from "../lib/format";
+import { saveOverlayPosition } from "../lib/api";
+import { OVERLAY_HIDE_EVENT } from "../lib/api";
 import { useSnapshot } from "../lib/store";
+import type { PlayerView, Snapshot } from "../lib/types";
+
+/** A Valorant lobby is always five per side; the panel reserves the slots so
+ *  arriving data fills cells in place instead of resizing the panel. */
+const SLOTS_PER_TEAM = 5;
+
+/** Muted dash: the only thing a missing value ever renders as. */
+const Dash = memo(function Dash() {
+  return <span className="vr-dash">–</span>;
+});
 
 interface RowProps {
-  player: PlayerView;
+  /** `null` renders an empty slot (player not known yet). */
+  player: PlayerView | null;
 }
 
 /**
- * One lobby row. Memoised: the store reconciles roster entries by reference, so
- * this only re-renders when this player's own data changed.
+ * One scoreboard row: agent portrait, Riot ID, rank badge + RR, level, K/D and
+ * win rate (last five games), one fact per cell, tabular figures.
+ *
+ * Memoised on the player reference: the store reconciles roster entries by
+ * reference, so a row only re-renders when this player's own data changed.
  */
 const PlayerRow = memo(function PlayerRow({ player }: RowProps) {
-  const known = player.known;
-  // K/D and win rate exist only when the five-game aggregate was loaded.
-  const hasStats = player.matches > 0;
+  // Values are derived as nullable strings up front: a missing value is only
+  // ever rendered as the muted dash.
+  const known = Boolean(player?.known && player.rankTier);
+  const hasStats = Boolean(player && player.matches > 0);
+  const isSelf = Boolean(player?.isSelf);
+  const rr = known && player ? String(player.rr) : null;
+  const level = player?.level ? String(player.level) : null;
+  const kd = hasStats && player ? ratio(player.kd) : null;
+  const winRate = hasStats && player ? percent(player.winRate) : null;
+  const className = [
+    "vr-row",
+    isSelf ? "vr-row--self" : "",
+    player ? "" : "vr-row--empty",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <li className={`row ${player.ally ? "row-ally" : "row-enemy"}`}>
-      <AgentIcon icon={player.agentIcon} name={player.agent || "?"} />
-      <div className="row-main">
-        <div className="row-top">
-          <span className="row-name" title={riotId(player.name, player.tag)}>
-            {riotId(player.name, player.tag)}
-          </span>
-          {player.isSelf ? <span className="tag-you">you</span> : null}
-        </div>
-        <div className="row-rank">
-          <RankBadge
-            tier={player.rankTier}
-            icon={player.rankIcon}
-            color={player.rankColor}
-            name={player.rankName || "Unknown"}
-          />
-          <span className="row-rank-name" style={{ color: player.rankColor }}>
-            {known ? player.rankName || "Unranked" : "Unknown"}
-          </span>
-          {known && player.rankTier > 0 ? (
-            <span className="row-rr">
-              {player.rr} RR
-              {player.rrDelta ? (
-                <em className={player.rrDelta > 0 ? "delta-up" : "delta-down"}>
-                  {deltaLabel(player.rrDelta)}
-                </em>
-              ) : null}
-            </span>
-          ) : null}
-        </div>
-      </div>
-      <div className="row-stats">
-        <span className="row-level">Lv {player.level || "?"}</span>
-        <span className="row-kd">
-          K/D <strong>{hasStats ? ratio(player.kd) : "–"}</strong>
-        </span>
-        <span className="row-wr">{hasStats ? percent(player.winRate) : "–"} WR</span>
-      </div>
+    <li className={className}>
+      {player?.agentIcon ? (
+        <img
+          className="vr-agent"
+          src={player.agentIcon}
+          alt=""
+          width={20}
+          height={20}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={(event) => {
+            event.currentTarget.style.visibility = "hidden";
+          }}
+        />
+      ) : (
+        <Dash />
+      )}
+      <span className="vr-name" title={player ? `${player.name}#${player.tag}` : ""}>
+        {player?.name ? player.name : <Dash />}
+      </span>
+      {known && player ? (
+        <RankBadge
+          tier={player.rankTier}
+          icon={player.rankIcon}
+          color={player.rankColor}
+          name={player.rankName}
+          size={18}
+        />
+      ) : (
+        <Dash />
+      )}
+      <span className="vr-num">{rr ?? <Dash />}</span>
+      <span className="vr-num">{level ?? <Dash />}</span>
+      <span className="vr-num">{kd ?? <Dash />}</span>
+      <span className="vr-num">{winRate ?? <Dash />}</span>
     </li>
   );
 });
 
-interface ColumnProps {
+interface TeamProps {
   title: string;
+  enemy?: boolean;
   players: PlayerView[];
-  emptyHint: string;
 }
 
-const Column = memo(function Column({ title, players, emptyHint }: ColumnProps) {
+const Team = memo(function Team({ title, enemy, players }: TeamProps) {
+  const slots = useMemo(() => {
+    const filled: (PlayerView | null)[] = players.slice(0, SLOTS_PER_TEAM);
+    while (filled.length < SLOTS_PER_TEAM) filled.push(null);
+    return filled;
+  }, [players]);
+
   return (
-    <section className="column">
-      <h2 className="column-title">{title}</h2>
-      <ul className="column-list">
-        {players.length === 0 ? <li className="row row-empty">{emptyHint}</li> : null}
-        {players.map((player) => (
-          <PlayerRow key={player.puuid} player={player} />
+    <section className="vr-team">
+      <h2 className={`vr-team__title${enemy ? " vr-team__title--enemy" : ""}`}>
+        {title}
+      </h2>
+      <ul className="vr-rows">
+        {slots.map((player, index) => (
+          <PlayerRow key={player?.puuid ?? `slot-${index}`} player={player} />
         ))}
       </ul>
     </section>
   );
 });
 
-/** Compact status line shared by both columns. */
-const StatusLine = memo(function StatusLine({ snapshot }: { snapshot: Snapshot }) {
-  const status = snapshot.fetching
-    ? `loading stats · ${snapshot.fetching} left`
-    : snapshot.mode === "mock"
-      ? "mock data"
-      : "all players cached";
+/** Column labels, aligned to the same grid as the rows. */
+const ColumnLabels = memo(function ColumnLabels() {
   return (
-    <header className="overlay-head">
-      <span className="overlay-brand">VALORADAR</span>
-      <span className={`phase-chip phase-${snapshot.phase}`}>
-        {phaseLabel(snapshot.phase)}
-      </span>
-      <span className="overlay-status">{status}</span>
+    <div className="vr-cols" aria-hidden="true">
+      <span />
+      <span>Player</span>
+      <span />
+      <span className="vr-num">RR</span>
+      <span className="vr-num">Lvl</span>
+      <span className="vr-num">K/D</span>
+      <span className="vr-num">WR</span>
+    </div>
+  );
+});
+
+/** Title bar: phase on the left, fetch state on the right, drag anywhere. */
+const TitleBar = memo(function TitleBar({ snapshot }: { snapshot: Snapshot }) {
+  const status = snapshot.fetching ? `loading ${snapshot.fetching}` : "";
+  const onPointerDown = useCallback((event: React.PointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    // Only reaches us when click-through is off, i.e. when the user is
+    // deliberately repositioning the overlay.
+    void getCurrentWindow().startDragging();
+  }, []);
+  return (
+    <header className="vr-title" onPointerDown={onPointerDown}>
+      <span className="vr-title__mark" />
+      <span className="vr-title__phase">{phaseLabel(snapshot.phase)}</span>
+      <span className="vr-title__status">{status}</span>
     </header>
   );
 });
 
+/** Persists the dragged position, in 8px steps, without owning a timer. */
+function usePersistPosition() {
+  const last = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    const pending = getCurrentWindow().onMoved(({ payload }) => {
+      const previous = last.current;
+      last.current = payload;
+      if (previous) {
+        const moved =
+          Math.abs(payload.x - previous.x) + Math.abs(payload.y - previous.y);
+        if (moved < 8) return;
+      }
+      void saveOverlayPosition().catch(() => {
+        /* losing a drag position is never worth breaking the overlay over */
+      });
+    });
+    return () => {
+      void pending.then((stop) => stop());
+    };
+  }, []);
+}
+
 /**
  * Overlay window (`index.html#/overlay`).
  *
- * Renders nothing outside agent select and live matches; the window itself is
- * hidden by Rust in those phases, so this component is not even mounted then.
+ * A single panel docked to the top-right corner of the game, under the kill
+ * feed. Geometry and palette come from `design-tokens.css`; the window is
+ * created by Rust when agent select starts and destroyed when the match ends,
+ * so nothing here renders outside a game.
  */
 export function Overlay() {
   const snapshot = useSnapshot();
+  const [leaving, setLeaving] = useState(false);
+
+  usePersistPosition();
+
+  // Rust asks for a fade-out, then destroys the webview 150 ms later.
+  useEffect(() => {
+    const pending = listen(OVERLAY_HIDE_EVENT, () => setLeaving(true));
+    return () => {
+      void pending.then((stop) => stop());
+    };
+  }, []);
+
   const allies = useMemo(
     () => snapshot.roster.filter((player) => player.ally),
     [snapshot.roster],
@@ -120,11 +206,15 @@ export function Overlay() {
   }
 
   return (
-    <div className="overlay-root">
-      <StatusLine snapshot={snapshot} />
-      <div className="overlay-columns">
-        <Column title="Allies" players={allies} emptyHint="loading allies…" />
-        <Column title="Enemies" players={enemies} emptyHint="loading enemies…" />
+    <div className={`vr-root${leaving ? " is-leaving" : ""}`}>
+      <div className="vr-panel">
+        <div className="vr-panel__fill">
+          <TitleBar snapshot={snapshot} />
+          <ColumnLabels />
+          <Team title="Allies" players={allies} />
+          <div className="vr-separator" />
+          <Team title="Enemies" enemy players={enemies} />
+        </div>
       </div>
     </div>
   );

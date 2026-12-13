@@ -90,14 +90,15 @@ export interface Profile {
   error: string;
 }
 
-export type OverlayCorner = "top-right" | "top-left" | "bottom-right" | "bottom-left";
-
 export interface Settings {
   region: string;
   overlayEnabled: boolean;
   overlayClickThrough: boolean;
   deepStats: boolean;
-  overlayCorner: OverlayCorner;
+  /** Distance of the panel from the top of the screen, in CSS px. */
+  overlayTop: number;
+  /** Distance of the panel from the right edge of the screen, in CSS px. */
+  overlayRight: number;
   pollMenuMs: number;
   pollAgentSelectMs: number;
   pollMatchMs: number;

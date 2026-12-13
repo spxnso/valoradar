@@ -101,7 +101,7 @@ async fn enter_match(shared: &Arc<Shared>, phase: Phase) {
 fn fake_players() -> Vec<RosterPlayer> {
     (0..10)
         .map(|index| RosterPlayer {
-            puuid: format!("mock-player-{index:02}"),
+            puuid: player_puuid(index),
             name: NAMES[index].to_string(),
             tag: TAGS[index % TAGS.len()].to_string(),
             team: if index < 5 { Team::Blue } else { Team::Red },
@@ -116,6 +116,16 @@ fn fake_players() -> Vec<RosterPlayer> {
         .collect()
 }
 
+/// Puuid for a mock lobby slot; slot 0 is the local player, so the overlay's
+/// own-row highlight is visible in mock mode too.
+fn player_puuid(index: usize) -> String {
+    if index == 0 {
+        OWN_PUUID.to_string()
+    } else {
+        format!("mock-player-{index:02}")
+    }
+}
+
 fn agent_uuids() -> Vec<String> {
     // Fallback agent table: always present, so mock mode needs no network.
     crate::assets::fallback_agents()
@@ -127,7 +137,7 @@ fn agent_uuids() -> Vec<String> {
 /// Seeds deterministic stats for two players of the lobby.
 fn seed_wave(shared: &Shared, start: usize) {
     for index in start..(start + 2).min(10) {
-        let puuid = format!("mock-player-{index:02}");
+        let puuid = player_puuid(index);
         let mut rng = Lcg(0x9E37_79B9_7F4A_7C15 ^ (index as u64 + 1));
         let tier = rng.range(3, 25);
         let rank = RankInfo {

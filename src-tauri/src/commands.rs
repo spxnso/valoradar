@@ -107,6 +107,34 @@ pub async fn get_diagnostics(state: State<'_, AppState>) -> Result<Diagnostics, 
     Ok(state.0.diagnostics())
 }
 
+/// Persists where the user dragged the overlay.
+///
+/// The panel reports its top-left corner; Rust turns that back into the
+/// top/right margins the layout expects, so the position survives resolution
+/// changes and is clamped under the kill feed again on the next show.
+#[tauri::command]
+pub async fn save_overlay_position(state: State<'_, AppState>) -> Result<(), String> {
+    let shared = state.shared();
+    let Some(window) = shared.app.get_webview_window(crate::shared::OVERLAY_LABEL) else {
+        return Ok(());
+    };
+    let (Ok(position), Ok(Some(monitor))) = (window.outer_position(), window.primary_monitor())
+    else {
+        return Ok(());
+    };
+    let scale = monitor.scale_factor();
+    let screen = monitor.size();
+    let origin = monitor.position();
+    let top = (f64::from(position.y - origin.y) / scale).round().max(0.0) as u32;
+    let right = (f64::from(screen.width) / scale
+        - f64::from(position.x - origin.x) / scale
+        - crate::overlay_ui::PANEL_WIDTH)
+        .round()
+        .max(0.0) as u32;
+    shared.set_overlay_margins(top, right);
+    Ok(())
+}
+
 /// Tears the overlay webview down; used by the "hide overlay" control.
 #[tauri::command]
 pub async fn hide_overlay(state: State<'_, AppState>) -> Result<(), String> {

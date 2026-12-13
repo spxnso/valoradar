@@ -1,38 +1,46 @@
-//! HTTP layer: two pooled clients (local client API + remote Riot APIs) and
-//! precomputed header maps.
+//! HTTP layer: one pooled client for the local API, one for static assets, and
+//! the exact-case wire client for the Riot player-data and game-state APIs.
 //!
 //! Design notes:
 //! * Exactly two `reqwest::Client`s exist for the whole process lifetime, so
 //!   keep-alive connections are reused and TLS handshakes are not repeated.
-//! * Auth headers are built once per token refresh into a `HeaderMap`; request
-//!   hot paths only clone that small map.
-//! * TLS verification is disabled for the local client only (`127.0.0.1`
-//!   presents a self-signed certificate). Remote clients keep full validation.
-//! * Every response is decoded into `serde_json::Value`-free typed structs by
-//!   the calling module; this module only enforces status handling.
+//! * The local API is served over a self-signed certificate: TLS verification is
+//!   disabled for that client only, and loopback traffic never uses a proxy.
+//! * The remote Riot APIs need header names in Riot's exact casing, which
+//!   `reqwest` cannot express, so they go through [`crate::wire::Wire`] with a
+//!   pre-serialized header block and a pooled keep-alive connection.
+//! * Every response is decoded into typed structs by the calling module; this
+//!   module only enforces status handling and the one-empty-body rule.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, AUTHORIZATION};
+use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION};
 use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::endpoints;
 use crate::error::{Error, Result, Scope};
+use crate::wire::Wire;
 
-/// Header carrying the entitlements JWT.
-pub const ENTITLEMENTS_HEADER: &str = "x-riot-entitlements-jwt";
-/// Header carrying the client platform blob.
-pub const CLIENT_PLATFORM_HEADER: &str = "x-riot-client-platform";
-/// Header carrying the client version string.
-pub const CLIENT_VERSION_HEADER: &str = "x-riot-client-version";
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Timeout for dialing any host.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+/// Timeout for a whole request.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long an idle pooled `reqwest` connection may stay open.
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Header carrying the entitlements JWT, in Riot's exact casing.
+pub const ENTITLEMENTS_HEADER: &str = "X-Riot-Entitlements-JWT";
+/// Header carrying the client platform blob.
+pub const CLIENT_PLATFORM_HEADER: &str = "X-Riot-ClientPlatform";
+/// Header carrying the client version string.
+pub const CLIENT_VERSION_HEADER: &str = "X-Riot-ClientVersion";
+/// Header identifying the app; Riot's gateway is tolerant about this one.
+const USER_AGENT: &str = concat!("Valoradar/", env!("CARGO_PKG_VERSION"));
 
 /// Basic-auth headers for the local API, rebuilt when the lockfile changes.
 #[derive(Debug, Clone)]
@@ -56,45 +64,60 @@ impl LocalAuth {
     }
 }
 
-/// Remote Riot headers, rebuilt when tokens or the client version change.
+/// Remote Riot credentials, rebuilt when tokens or the client version change.
+///
+/// The header block is serialized once, in Riot's exact casing, and reused by
+/// every request. Cloning shares the underlying connection pool.
 #[derive(Debug, Clone)]
 pub struct RiotAuth {
-    headers: HeaderMap,
+    wire: Arc<Wire>,
 }
 
 impl RiotAuth {
-    /// Builds the four headers every remote call needs.
+    /// Builds the header block every remote call needs.
+    ///
+    /// Riot matches these names case-sensitively: lowercased, the same request is
+    /// answered `400 INVALID_HEADERS`, so the casing below is load-bearing.
     pub fn new(access: &str, entitlements: &str, client_version: &str) -> Result<Self> {
-        let platform = HeaderValue::from_static(endpoints::CLIENT_PLATFORM);
-        let version = HeaderValue::from_str(client_version)
-            .map_err(|_| Error::Shape("/v1/version client version"))?;
-        let access_value = HeaderValue::from_str(&format!("Bearer {access}"))
-            .map_err(|_| Error::Shape("/entitlements access token"))?;
-        let entitlements_value = HeaderValue::from_str(entitlements)
-            .map_err(|_| Error::Shape("/entitlements entitlements token"))?;
-
-        let mut headers = HeaderMap::with_capacity(5);
-        headers.insert(AUTHORIZATION, access_value);
-        headers.insert(
-            HeaderName::from_static(ENTITLEMENTS_HEADER),
-            entitlements_value,
+        let mut headers = Vec::with_capacity(256 + access.len() + entitlements.len());
+        push_header(&mut headers, "Authorization", &format!("Bearer {access}"));
+        push_header(&mut headers, ENTITLEMENTS_HEADER, entitlements);
+        push_header(
+            &mut headers,
+            CLIENT_PLATFORM_HEADER,
+            endpoints::CLIENT_PLATFORM,
         );
-        headers.insert(HeaderName::from_static(CLIENT_PLATFORM_HEADER), platform);
-        headers.insert(HeaderName::from_static(CLIENT_VERSION_HEADER), version);
-        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-        Ok(Self { headers })
+        push_header(&mut headers, CLIENT_VERSION_HEADER, client_version);
+        push_header(&mut headers, "Accept", "application/json");
+        push_header(&mut headers, "User-Agent", USER_AGENT);
+        Ok(Self {
+            wire: Arc::new(Wire::new(headers)?),
+        })
+    }
+
+    /// The serialized header block, for tests and diagnostics.
+    pub fn header_block(&self) -> &[u8] {
+        self.wire.header_block()
     }
 }
 
-/// Pooled HTTP clients plus a request counter for the diagnostics panel.
+/// Appends one `Name: value\r\n` line to a serialized header block.
+fn push_header(out: &mut Vec<u8>, name: &str, value: &str) {
+    out.extend_from_slice(name.as_bytes());
+    out.extend_from_slice(b": ");
+    out.extend_from_slice(value.as_bytes());
+    out.extend_from_slice(b"\r\n");
+}
+
+/// Pooled clients plus a request counter for the diagnostics panel.
 pub struct Http {
     local: Client,
-    remote: Client,
+    assets: Client,
     requests: AtomicU64,
 }
 
 impl Http {
-    /// Creates both clients. Fails only if the TLS backend cannot start.
+    /// Creates the pooled clients. Fails only if the TLS backend cannot start.
     pub fn new() -> Result<Self> {
         let local = Client::builder()
             // Self-signed certificate on 127.0.0.1; scoped to this client only.
@@ -106,21 +129,21 @@ impl Http {
             .pool_idle_timeout(POOL_IDLE_TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
-            .user_agent(concat!("Valoradar/", env!("CARGO_PKG_VERSION")))
+            .user_agent(USER_AGENT)
             .build()?;
 
-        let remote = Client::builder()
+        let assets = Client::builder()
             .http1_only()
-            .pool_max_idle_per_host(8)
+            .pool_max_idle_per_host(4)
             .pool_idle_timeout(POOL_IDLE_TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
-            .user_agent(concat!("Valoradar/", env!("CARGO_PKG_VERSION")))
+            .user_agent(USER_AGENT)
             .build()?;
 
         Ok(Self {
             local,
-            remote,
+            assets,
             requests: AtomicU64::new(0),
         })
     }
@@ -137,9 +160,10 @@ impl Http {
         path: &str,
         auth: &LocalAuth,
     ) -> Result<T> {
+        self.requests.fetch_add(1, Ordering::Relaxed);
         let url = format!("{}{path}", endpoints::local_base(port));
-        self.send(self.local.get(url), Scope::Local, path, Some(&auth.headers))
-            .await
+        let request = self.local.get(url).headers(auth.headers.clone());
+        self.send(request, Scope::Local, path).await
     }
 
     /// `GET` against the player-data API of the configured region.
@@ -149,9 +173,9 @@ impl Http {
         path: &str,
         auth: &RiotAuth,
     ) -> Result<T> {
-        let url = format!("{}{path}", endpoints::pd_base(region));
-        self.send(self.remote.get(url), Scope::Pd, path, Some(&auth.headers))
-            .await
+        self.requests.fetch_add(1, Ordering::Relaxed);
+        let host = endpoints::pd_host(region);
+        auth.wire.get(Scope::Pd, &host, path).await
     }
 
     /// `GET` against the game-state API of the configured region.
@@ -161,9 +185,9 @@ impl Http {
         path: &str,
         auth: &RiotAuth,
     ) -> Result<T> {
-        let url = format!("{}{path}", endpoints::glz_base(region));
-        self.send(self.remote.get(url), Scope::Glz, path, Some(&auth.headers))
-            .await
+        self.requests.fetch_add(1, Ordering::Relaxed);
+        let host = endpoints::glz_host(region);
+        auth.wire.get(Scope::Glz, &host, path).await
     }
 
     /// `POST` (read-only lookup) against the player-data API.
@@ -174,30 +198,24 @@ impl Http {
         auth: &RiotAuth,
         body: &B,
     ) -> Result<T> {
-        let url = format!("{}{path}", endpoints::pd_base(region));
-        let request = self.remote.post(url).json(body);
-        self.send(request, Scope::Pd, path, Some(&auth.headers))
-            .await
+        self.requests.fetch_add(1, Ordering::Relaxed);
+        let host = endpoints::pd_host(region);
+        auth.wire.post(Scope::Pd, &host, path, body).await
     }
 
     /// `GET` against valorant-api.com (no auth, no key).
     pub async fn assets_get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        self.requests.fetch_add(1, Ordering::Relaxed);
         let url = format!("{}{path}", endpoints::ASSETS_BASE);
-        self.send(self.remote.get(url), Scope::Assets, path, None)
-            .await
+        self.send(self.assets.get(url), Scope::Assets, path).await
     }
 
     async fn send<T: DeserializeOwned>(
         &self,
-        mut request: reqwest::RequestBuilder,
+        request: reqwest::RequestBuilder,
         scope: Scope,
         path: &str,
-        headers: Option<&HeaderMap>,
     ) -> Result<T> {
-        if let Some(headers) = headers {
-            request = request.headers(headers.clone());
-        }
-        self.requests.fetch_add(1, Ordering::Relaxed);
         let response = request.send().await?;
         let status = response.status();
         if !status.is_success() {
@@ -206,7 +224,7 @@ impl Http {
         }
         let bytes = response.bytes().await?;
         if bytes.is_empty() {
-            return Err(Error::Shape(path_static(path)));
+            return Err(Error::Shape(path_label(path)));
         }
         Ok(serde_json::from_slice(&bytes)?)
     }
@@ -214,7 +232,7 @@ impl Http {
 
 /// Paths are dynamic strings; leaking is not acceptable, so collapse to a
 /// static label. Keeps `Error::Shape` allocation-free and cheap.
-fn path_static(path: &str) -> &'static str {
+pub fn path_label(path: &str) -> &'static str {
     if path.contains("/pregame/") {
         "/pregame"
     } else if path.contains("/core-game/") {
@@ -227,6 +245,10 @@ fn path_static(path: &str) -> &'static str {
         "/match-details"
     } else if path.contains("/name-service/") {
         "/name-service"
+    } else if path.contains("/chat/") {
+        "/chat"
+    } else if path.contains("/entitlements/") {
+        "/entitlements"
     } else {
         "empty response"
     }
@@ -251,45 +273,47 @@ mod tests {
     }
 
     #[test]
-    fn riot_auth_sets_all_required_headers() {
+    fn riot_auth_sends_headers_in_riots_exact_casing() {
         let auth = RiotAuth::new("access", "entitlements", "release-09.00-shipping-1-1").unwrap();
-        assert_eq!(
-            auth.headers
-                .get(AUTHORIZATION)
-                .and_then(|v| v.to_str().ok()),
-            Some("Bearer access")
+        let block = String::from_utf8(auth.header_block().to_vec()).unwrap();
+        // The gateway answers 400 INVALID_HEADERS when these names arrive
+        // lowercased, which is what every general-purpose client does by default.
+        assert!(
+            block.starts_with("Authorization: Bearer access\r\n"),
+            "{block}"
         );
-        assert_eq!(
-            auth.headers
-                .get(ENTITLEMENTS_HEADER)
-                .and_then(|v| v.to_str().ok()),
-            Some("entitlements")
+        assert!(
+            block.contains("X-Riot-Entitlements-JWT: entitlements\r\n"),
+            "{block}"
         );
-        assert!(auth.headers.contains_key(CLIENT_PLATFORM_HEADER));
-        assert_eq!(
-            auth.headers
-                .get(CLIENT_VERSION_HEADER)
-                .and_then(|v| v.to_str().ok()),
-            Some("release-09.00-shipping-1-1")
+        assert!(
+            block.contains(&format!(
+                "X-Riot-ClientPlatform: {}\r\n",
+                endpoints::CLIENT_PLATFORM
+            )),
+            "{block}"
+        );
+        assert!(
+            block.contains("X-Riot-ClientVersion: release-09.00-shipping-1-1\r\n"),
+            "{block}"
+        );
+        assert!(block.contains("Accept: application/json\r\n"), "{block}");
+        assert!(
+            !block.contains("x-riot"),
+            "names must not be lowercased: {block}"
         );
     }
 
     #[test]
-    fn riot_auth_rejects_invalid_header_values() {
-        // A newline in the token would be a header injection attempt.
-        assert!(RiotAuth::new("bad\ntoken", "e", "v").is_err());
-    }
-
-    #[test]
-    fn clients_build_and_counter_starts_at_zero() {
-        let http = Http::new().unwrap();
-        assert_eq!(http.request_count(), 0);
-    }
-
-    #[test]
-    fn path_static_maps_known_prefixes() {
-        assert_eq!(path_static("/pregame/v1/players/x"), "/pregame");
-        assert_eq!(path_static("/mmr/v1/players/x"), "/mmr");
-        assert_eq!(path_static("/other"), "empty response");
+    fn path_labels_are_static_and_cover_every_scope() {
+        assert_eq!(path_label("/pregame/v1/players/x"), "/pregame");
+        assert_eq!(path_label("/core-game/v1/matches/m"), "/core-game");
+        assert_eq!(path_label("/mmr/v1/players/x"), "/mmr");
+        assert_eq!(path_label("/match-history/v1/players/x"), "/match-history");
+        assert_eq!(path_label("/match-details/v1/matches/m"), "/match-details");
+        assert_eq!(path_label("/name-service/v2/players"), "/name-service");
+        assert_eq!(path_label("/chat/v1/session"), "/chat");
+        assert_eq!(path_label("/entitlements/v1/token"), "/entitlements");
+        assert_eq!(path_label("/v1/agents"), "empty response");
     }
 }

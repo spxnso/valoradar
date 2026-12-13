@@ -86,8 +86,11 @@ URL instead of the bundled frontend.
 
 ```
 Valorant client
-  %ProgramData%\Riot Games\Metadata\valorant.lockfile   (port, password, pid)
-        │   re-read every cycle: the port changes on every client restart
+  %ProgramData%\Riot Games\Metadata\valorant.lockfile      (older builds)
+  %LOCALAPPDATA%\Riot Games\Riot Client\Config\lockfile    (current builds)
+        │   both are scanned, first hit wins: name:port:password:protocol:pid
+        │   (the client file is name:pid:port:password:protocol) — re-read every
+        │   cycle, since the port changes on every client restart
         ▼
   https://127.0.0.1:{port}      /chat/v1/session, /entitlements/v1/token
         │                        (Basic auth riot:<password>, self-signed cert)
@@ -117,10 +120,11 @@ destroyed when the phase changes back.
 
 | Module | Responsibility |
 | --- | --- |
-| `endpoints` | every host, base URL and path; region/shard table |
-| `lockfile` | locate, parse (JSON and colon formats) and poll the lockfile |
+| `endpoints` | every host, base URL and path; region/shard table; lockfile candidates |
+| `lockfile` | locate (both client layouts), parse (JSON and colon formats), poll |
 | `auth` | local session + tokens, expiry handling, 401 recovery |
-| `http` | two pooled clients, precomputed header maps, scoped TLS bypass |
+| `http` | pooled local/assets clients, `RiotAuth` header block, scoped TLS bypass |
+| `wire` | exact-case HTTP/1.1 over TLS for the Riot APIs (see below) |
 | `state` | the adaptive polling engine (offline / menu / agent select / match) |
 | `roster` | pregame + core-game parsing, ally/enemy split, name resolution |
 | `stats` | MMR, RR history, match history and match-detail parsing |
@@ -131,6 +135,18 @@ destroyed when the phase changes back.
 | `shared` | snapshot/profile state, overlay visibility, diagnostics |
 | `mock` | deterministic fake data for `--mock` |
 | `commands` | the small IPC surface exposed to React |
+
+### Why `wire` writes the request bytes
+
+Riot's gateway matches the `X-Riot-ClientPlatform` and `X-Riot-ClientVersion`
+header names **case-sensitively**: the same request with those names lowercased
+comes back `400 {"errorCode":"INVALID_HEADERS"}`, which is reproducible with
+`curl -H "x-riot-client-platform: ..."`. Every general-purpose Rust HTTP client
+lowercases header names by design, because HTTP/2 requires it, so `wire` writes
+the request bytes itself over `tokio-rustls`, in Riot's exact casing, and pools
+one keep-alive connection per host. `rustls`, `tokio-rustls` and `webpki-roots`
+were already in the tree behind `reqwest`'s rustls backend, so this adds no
+compiled code and no measurable startup cost.
 
 ## Performance and resource budget
 
@@ -155,9 +171,9 @@ Design rules (enforced in review, see `AGENTS.md`):
   disabled only for `127.0.0.1`.
 
 Budget: JS+CSS bundle under 200 KB gzipped, release binary + resources well under
-15 MB. Actual values: **74 KB gzipped** (React + app code + CSS), a **4.65 MB**
-`valoradar.exe` and a **1.86 MB** NSIS installer, plus the numbers in the table
-below.
+15 MB. Actual values: **82 KB gzipped** (React + app code + CSS, plus the two
+Barlow Condensed woff2 subsets), a **4.77 MB** `valoradar.exe` and a **1.96 MB**
+NSIS installer, plus the numbers in the table below.
 
 ### Measured footprint
 
@@ -171,19 +187,19 @@ private figure is listed next to it. Measurement noise is ±0.2 MB / ±0.05 %.
 
 | State | Processes | Working set | Private | CPU (one core) | Network |
 | --- | --- | --- | --- | --- | --- |
-| Idle, VALORANT closed (offline) | 7 | 390 MB | 161 MB | 0.0 % | 0 TCP sockets, 0 requests |
-| In menu, overlay webview torn down | 7 | 391 MB | 210 MB | 0.0 % | 1 state probe / 10 s |
-| Agent select / in match, overlay shown | 8 | 466 MB | 202 MB | 0.28 % | roster + stats once per match |
-| Agent select, mock driver pushing 2 updates/s | 8 | 466 MB | 210 MB | 0.9 % | – |
+| Idle, VALORANT closed (offline) | 7 | 362 MB | 156 MB | 0.0 % | 0 TCP sockets, 0 requests |
+| In menu, overlay webview torn down | 7 | 391 MB | 206 MB | 0.0 % | 1 state probe / 10 s |
+| Agent select / in match, overlay shown | 8 | 467 MB | 198 MB | 0.10 % | roster + stats once per match |
+| Agent select, mock driver pushing 2 updates/s | 8 | 465 MB | 211 MB | 1.9 % | – |
 
 Notes:
 
 * The 0.0 % rows are literally below the sampler's resolution: no 500 ms sample
-  moved the process-tree CPU time by a reportable amount. Per-process sampling
-  over 20 s shows WebView2's own housekeeping at ≤0.4 % of one core.
+  moved the process-tree CPU time by a reportable amount. A 60 s per-process
+  sample of `valoradar.exe` in the idle row reports 0 ms of CPU time.
 * The last row is a synthetic worst case: `--mock` re-emits the roster twice a
   second during agent select, while the real engine emits only when content
-  changes. The 0.28 % row is the in-match plateau with the overlay rendered and
+  changes. The 0.10 % row is the in-match plateau with the overlay rendered and
   nothing being fetched or animated.
 * Almost all of the footprint is WebView2 itself (browser, GPU, network and
   renderer processes); the Rust process alone sits at 28 MB of working set. The
@@ -191,6 +207,39 @@ Notes:
   game is on.
 * Startup costs about 4 s of CPU once (WebView2 cold start + first render) — the
   numbers above are steady state.
+
+## Overlay design
+
+The overlay is meant to read as part of VALORANT's HUD, not as an app floating on
+top of it. Every colour, size and clip is defined once in
+[`design-tokens.css`](design-tokens.css) at the repo root; `src/styles.css`
+consumes it and `src-tauri/src/overlay_ui.rs` mirrors the geometry so the window is
+sized and placed before React renders. A test parses the tokens file and fails if
+the two drift apart.
+
+* **Palette** — background `rgba(15,25,35,0.85)`, one hairline border
+  `rgba(236,232,225,0.12)`, text `#ECE8E1`, muted `#5A6672`, and exactly one accent,
+  VALORANT red `#FF4655` (active state, enemies' header, own-row highlight). Rank
+  badges are the only other colour. No gradients, no blur, no shadows, no glow.
+* **Geometry** — sharp corners with a single 8 px, 45° cut on the top-left, via
+  `clip-path`; 30 px rows; 20 px agent icons; 18 px rank badges.
+* **Type** — Barlow Condensed (the free stand-in for Tungsten, the game's display
+  face), uppercase and tightly tracked for headers, tabular numerals so columns
+  never wobble; 13-14 px body, 11 px labels.
+* **Placement** — one panel, top-right, 16 px from the screen edge, at most 320 px
+  wide and 40 % of the screen height. It docks **below VALORANT's kill feed**: the
+  top margin is clamped to leave the measured kill-feed box (480×336 at 1080p,
+  scaled by screen height) clear, so a saved position can never cover it. Content
+  that exceeds the height budget switches to a condensed layout (fewer columns)
+  instead of growing.
+* **Motion** — a single 150 ms fade on show and hide. Nothing pulses, bounces or
+  glows while the game runs.
+* **Missing data** — a muted dash. Never an empty cell, never a placeholder icon.
+
+Drag the panel by its title bar (turn off *Click-through overlay* in Settings
+first), or set the top/right margins numerically; the position persists in
+`settings.json` and is clamped again on the next launch. The overlay is hidden (the
+webview is destroyed, not just hidden) whenever the phase is `menu` or `offline`.
 
 ## Borderless-windowed note
 
@@ -200,8 +249,8 @@ in **borderless windowed** mode (or windowed); exclusive fullscreen bypasses the
 Windows composition path that overlays need, so the overlay will not be visible
 there. Set *Settings → Video → Display Mode → Borderless* in VALORANT.
 
-The overlay docks to a corner of the primary monitor (top-right by default, 18 px
-inset) and never steals focus or the mouse.
+The overlay sits 16 px from the top-right of the primary monitor by default and
+never steals focus or the mouse.
 
 ## Configuration
 
@@ -215,8 +264,9 @@ inset) and never steals focus or the mouse.
 
 | Symptom | Cause / fix |
 | --- | --- |
-| "waiting for the Valorant client" | The lockfile does not exist. Start VALORANT (the client, not just the launcher). |
-| Ranks stay `Unknown` | Wrong region, or the Riot endpoints rejected the cached client version. Change the region in Settings, then Refresh. |
+| "waiting for the Valorant client" | No lockfile in any known location. Start VALORANT (the client, not just the launcher); the dashboard's status line names the reason. |
+| Dashboard stuck on "Not signed in" | The client is running but `/chat/v1/session` failed. The status line next to the phase chip shows the exact step that failed (`lockfile-missing`, `lockfile-malformed`, `status`, `timeout`). |
+| Ranks stay `Unknown` | Wrong region, or the Riot endpoints rejected the cached client version. Change the region in Settings, then Refresh. A `400` here means a header-casing regression in `wire`. |
 | Overlay invisible in game | The game is in exclusive fullscreen. Switch to borderless windowed. |
 | Overlay is clickable / blocks aim | Enable *Click-through overlay* in Settings. |
 | `401` in the log | Cached tokens expired; they are refreshed automatically on the next cycle. |
@@ -224,21 +274,28 @@ inset) and never steals focus or the mouse.
 
 ## Verification status
 
-Verified on Windows 11 with the release build and with `pnpm mock`:
+Verified on Windows 11 with the release build, with `pnpm mock`, and against a
+running, signed-in VALORANT client:
 
+* live client: the lockfile is found in `%LOCALAPPDATA%\Riot Games\Riot Client\Config\lockfile`,
+  `/chat/v1/session` + `/entitlements/v1/token` sign in, the release version is
+  fetched from valorant-api.com, `pd /mmr/v1/players/{puuid}` returns a tier
+  ladder and the `glz /core-game/v1/players/{puuid}` probe answers as documented.
+  All three are opt-in tests: `cargo test -- --ignored live_`;
 * the mock cycle drives menu → agent select → in match, the overlay webview is
-  created on agent select, docks to the configured corner and is destroyed again
-  in the menu (7 processes / 391 MB, versus 8 / 466 MB while it is shown);
-* the overlay renders all 10 players with agent portraits, rank badges, RR,
-  level, K/D and win rate, allies left and enemies right;
-* the dashboard renders the profile card, RR curve, match history, settings and
-  the diagnostics footer;
+  created on agent select, docks under the kill feed and is destroyed again in
+  the menu (7 processes / 391 MB, versus 8 / 467 MB while it is shown);
+* the overlay renders all 10 players with agent icons, rank badges, RR, level,
+  K/D(5) and win rate, allies above and enemies below, in a single 320 px panel
+  that stays clear of the kill feed at 1920×1080 and 2560×1440 (the geometry is
+  asserted in `overlay_ui` tests, not just eyeballed);
+* the dashboard renders the profile card, RR curve, match history, settings, the
+  engine status line and the diagnostics footer;
 * `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
-  (83 tests) and `pnpm build` pass.
+  (103 tests, 3 of them opt-in live checks) and `pnpm build` pass.
 
-Not yet verified against the real game — the lockfile/auth/roster/MMR path is
-unit-tested against recorded payloads and exercised only through `--mock` so far.
-Run `pnpm tauri dev` with VALORANT open to confirm it end to end.
+Not verified: the roster/stats fan-out against a full 10-player lobby in a real
+agent select (the individual requests are verified live; the mock covers the rest of the path), and the overlay over an exclusive-fullscreen game.
 
 ## Development
 
@@ -247,12 +304,20 @@ cd src-tauri
 cargo check --all-targets
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
-cargo test          # 83 unit tests: parsers, cache TTL, auth, lockfile, settings
+cargo test                       # 103 unit tests: parsers, cache TTL, auth, lockfile, wire, settings
+cargo test -- --ignored live_    # 3 opt-in checks against a running, signed-in client
 ```
+
 
 Frontend checks: `pnpm build` (runs `tsc --noEmit`), `pnpm dev`.
 
 Icons are generated, not hand-drawn: `node scripts/gen-icons.mjs`.
+
+The footprint numbers in this README come from `pwsh scripts/footprint.ps1
+-Seconds 120` (process tree working set, private bytes and CPU as a share of one
+core) and `pwsh scripts/perproc.ps1 -Seconds 60` (per-process CPU time). Both need
+the app running; both only read counters.
+
 
 See `AGENTS.md` for conventions and the performance budget that any change must
 respect.

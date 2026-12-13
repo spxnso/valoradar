@@ -11,7 +11,8 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::webview::WebviewWindowBuilder;
@@ -21,7 +22,9 @@ use crate::assets::Assets;
 use crate::auth::AuthState;
 use crate::cache::Cache;
 use crate::http::Http;
+use crate::overlay_ui;
 use crate::roster::RosterPlayer;
+use crate::settings;
 use crate::settings::Settings;
 use crate::stats::{RankInfo, RecentStats, RrPoint};
 use crate::util::{round_one, unix_now};
@@ -30,14 +33,14 @@ use crate::util::{round_one, unix_now};
 pub const SNAPSHOT_EVENT: &str = "valoradar://snapshot";
 /// Event carrying a [`Profile`].
 pub const PROFILE_EVENT: &str = "valoradar://profile";
+/// Event telling the overlay to fade out before the window is destroyed.
+pub const OVERLAY_HIDE_EVENT: &str = "valoradar://overlay-hide";
 
 /// How often the cache file is written while the app runs.
 pub const CACHE_FLUSH_INTERVAL_SECS: u64 = 30;
 
 /// Label of the overlay webview window.
 pub const OVERLAY_LABEL: &str = "overlay";
-/// Overlay window size in logical pixels.
-const OVERLAY_SIZE: (f64, f64) = (720.0, 460.0);
 /// Route the overlay webview loads.
 const OVERLAY_ROUTE: &str = "index.html#/overlay";
 
@@ -523,10 +526,9 @@ impl Shared {
     /// The overlay webview does not exist until a match starts and is
     /// **destroyed**, not hidden, as soon as the phase leaves agent select and
     /// the match: a WebView2 instance costs well over 100 MB of private memory,
-    /// so in the menu Valoradar runs exactly one webview. It is docked to the
-    /// configured screen corner before it appears, so it never lands in the
-    /// middle of the game.
-    pub fn apply_overlay(&self) {
+    /// so in the menu Valoradar runs exactly one webview. It is docked under the
+    /// game's kill feed before it appears, so it never lands on the game's own HUD.
+    pub fn apply_overlay(self: &Arc<Self>) {
         let snapshot = self.snapshot();
         let settings = self.settings();
         let show = settings.overlay_enabled && snapshot.phase.is_gameplay();
@@ -534,11 +536,7 @@ impl Shared {
             return;
         }
         if !show {
-            if let Some(window) = self.app.get_webview_window(OVERLAY_LABEL) {
-                if let Err(err) = window.destroy() {
-                    eprintln!("valoradar: overlay teardown failed: {err}");
-                }
-            }
+            self.fade_out_overlay();
             return;
         }
         let Some(window) = self.overlay_window() else {
@@ -551,6 +549,32 @@ impl Shared {
         if let Err(err) = window.show() {
             eprintln!("valoradar: overlay show failed: {err}");
         }
+    }
+
+    /// Fades the panel out, then destroys the webview.
+    ///
+    /// 150 ms is the overlay's only animation. The delay lives here, in Rust, so
+    /// the frontend never owns a timer; if agent select starts again mid-fade the
+    /// teardown is skipped and the same window is reused.
+    fn fade_out_overlay(self: &Arc<Self>) {
+        let Some(window) = self.app.get_webview_window(OVERLAY_LABEL) else {
+            return;
+        };
+        if let Err(err) = window.emit(OVERLAY_HIDE_EVENT, ()) {
+            eprintln!("valoradar: overlay fade-out failed: {err}");
+        }
+        let shared = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(overlay_ui::FADE_MS)).await;
+            if shared.overlay_shown.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Some(window) = shared.app.get_webview_window(OVERLAY_LABEL) {
+                if let Err(err) = window.destroy() {
+                    eprintln!("valoradar: overlay teardown failed: {err}");
+                }
+            }
+        });
     }
 
     /// Returns the overlay webview, building it on first use.
@@ -569,7 +593,7 @@ impl Shared {
             WebviewUrl::App(OVERLAY_ROUTE.into()),
         )
         .title("Valoradar Overlay")
-        .inner_size(OVERLAY_SIZE.0, OVERLAY_SIZE.1)
+        .inner_size(overlay_ui::PANEL_WIDTH, overlay_ui::natural_height())
         .resizable(false)
         .decorations(false)
         .transparent(true)
@@ -588,10 +612,11 @@ impl Shared {
         }
     }
 
-    /// Docks the overlay to the configured corner of the primary monitor.
+    /// Docks the panel to the top-right corner, under the kill feed.
     ///
-    /// Physical pixels + monitor scale factor, so it is correct on hidpi
-    /// displays and stays clear of the game's own HUD.
+    /// Geometry comes from [`crate::overlay_ui`] (which mirrors
+    /// `design-tokens.css`), so the window is exactly as large as the panel and
+    /// the panel can never grow into the game's kill feed.
     pub fn place_overlay(&self) {
         let Some(window) = self.app.get_webview_window(OVERLAY_LABEL) else {
             return;
@@ -599,31 +624,49 @@ impl Shared {
         let Ok(Some(monitor)) = window.primary_monitor() else {
             return;
         };
-        let Ok(size) = window.outer_size() else {
-            return;
-        };
-        let (dock_right, dock_bottom) = {
-            let settings = read(&self.settings);
-            let corner = settings.overlay_corner.as_str();
-            (corner.ends_with("right"), corner.starts_with("bottom"))
-        };
-        let margin = (18.0 * monitor.scale_factor()) as i32;
-        let area = monitor.position();
+        let scale = monitor.scale_factor();
         let screen = monitor.size();
-        let width = i32::try_from(size.width).unwrap_or_default();
-        let height = i32::try_from(size.height).unwrap_or_default();
-        let x = if dock_right {
-            area.x + i32::try_from(screen.width).unwrap_or_default() - width - margin
-        } else {
-            area.x + margin
-        };
-        let y = if dock_bottom {
-            area.y + i32::try_from(screen.height).unwrap_or_default() - height - margin
-        } else {
-            area.y + margin
-        };
+        let logical_width = f64::from(screen.width) / scale;
+        let logical_height = f64::from(screen.height) / scale;
+        let settings = self.settings();
+        let placement = overlay_ui::place(
+            logical_width,
+            logical_height,
+            settings.overlay_top,
+            settings.overlay_right,
+        );
+        if let Err(err) =
+            window.set_size(tauri::LogicalSize::new(placement.width, placement.height))
+        {
+            eprintln!("valoradar: overlay resize failed: {err}");
+        }
+        let origin = monitor.position();
+        let x = (f64::from(origin.x) + placement.x * scale).round() as i32;
+        let y = (f64::from(origin.y) + placement.y * scale).round() as i32;
         if let Err(err) = window.set_position(tauri::PhysicalPosition::new(x, y)) {
             eprintln!("valoradar: overlay positioning failed: {err}");
+        }
+    }
+
+    /// Stores a dragged position as margins from the screen's top/right edge.
+    ///
+    /// Called continuously while the user drags, so it only writes when the
+    /// rounded values actually changed.
+    pub fn set_overlay_margins(&self, top: u32, right: u32) {
+        let top = top.min(settings::MAX_OVERLAY_MARGIN);
+        let right = right.min(settings::MAX_OVERLAY_MARGIN);
+        let updated = {
+            let mut current = write(&self.settings);
+            if current.overlay_top == top && current.overlay_right == right {
+                return;
+            }
+            current.overlay_top = top;
+            current.overlay_right = right;
+            current.clone()
+        };
+        let path = self.data_dir.join("settings.json");
+        if let Err(err) = settings::save(&path, &updated) {
+            eprintln!("valoradar: settings save failed: {err}");
         }
     }
 

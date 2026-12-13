@@ -1,13 +1,9 @@
 import { memo } from "react";
-import type { Diagnostics, Meta, OverlayCorner, Settings } from "../lib/types";
+import type { Diagnostics, Meta, Settings } from "../lib/types";
 
-/** Must match `settings::OVERLAY_CORNERS` in Rust. */
-const OVERLAY_CORNERS: OverlayCorner[] = [
-  "top-right",
-  "top-left",
-  "bottom-right",
-  "bottom-left",
-];
+/** Mirrors `overlay_ui::DEFAULT_TOP` / `DEFAULT_RIGHT` in Rust. */
+const DEFAULT_TOP = 348;
+const DEFAULT_RIGHT = 16;
 
 interface SettingsPanelProps {
   settings: Settings;
@@ -88,24 +84,55 @@ export const SettingsPanel = memo(function SettingsPanel({
         </span>
       </label>
 
-      <label className="field">
+      <div className="field">
         <span className="field-label">Overlay position</span>
-        <select
-          value={settings.overlayCorner}
-          onChange={(event) =>
-            onChange({ overlayCorner: event.target.value as OverlayCorner })
-          }
-        >
-          {OVERLAY_CORNERS.map((corner) => (
-            <option key={corner} value={corner}>
-              {corner.replace("-", " ")}
-            </option>
-          ))}
-        </select>
+        <div className="field-row">
+          <label className="field">
+            <span className="field-hint">Top margin (px)</span>
+            <input
+              type="number"
+              min={0}
+              max={4096}
+              step={4}
+              value={settings.overlayTop}
+              onChange={(event) =>
+                onChange({ overlayTop: Number(event.target.value) || 0 })
+              }
+            />
+          </label>
+          <label className="field">
+            <span className="field-hint">Right margin (px)</span>
+            <input
+              type="number"
+              min={0}
+              max={4096}
+              step={4}
+              value={settings.overlayRight}
+              onChange={(event) =>
+                onChange({ overlayRight: Number(event.target.value) || 0 })
+              }
+            />
+          </label>
+          <label className="field">
+            <span className="field-hint">Reset</span>
+            <button
+              type="button"
+              className="button ghost"
+              onClick={() =>
+                onChange({ overlayTop: DEFAULT_TOP, overlayRight: DEFAULT_RIGHT })
+              }
+            >
+              Dock under the kill feed
+            </button>
+          </label>
+        </div>
         <span className="field-hint">
-          The overlay docks to this corner of the primary monitor, 18 px in.
+          The panel sits under VALORANT&apos;s kill feed and is clamped there
+          whatever these values say. To move it with the mouse, turn click-through
+          off, drag the panel by its title bar, then turn click-through back on —
+          the position is saved as you drag.
         </span>
-      </label>
+      </div>
 
       <div className="field-row">
         {POLL_FIELDS.map((field) => (

@@ -80,6 +80,11 @@ export function Dashboard() {
         <span className={`phase-chip phase-${snapshot.phase}`}>
           {phaseLabel(snapshot.phase)}
         </span>
+        {snapshot.note ? (
+          <span className="status-note" title={snapshot.note}>
+            {snapshot.note}
+          </span>
+        ) : null}
         {snapshot.mode === "mock" ? <span className="chip mock">mock</span> : null}
         {meta ? <span className="chip subtle">v{meta.version}</span> : null}
         <span className="spacer" />

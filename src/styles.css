@@ -1,18 +1,20 @@
+@import "../design-tokens.css";
+
 :root {
-  --bg: #0b1219;
-  --bg-elevated: #101a24;
-  --panel: #121d28;
-  --panel-2: #16222f;
-  --line: rgba(255, 255, 255, 0.07);
-  --line-strong: rgba(255, 255, 255, 0.14);
-  --text: #e8eef5;
-  --muted: #8b9bb0;
-  --accent: #ff4655;
-  --teal: #56d6d6;
-  --ally: #56d6d6;
-  --enemy: #ff7a86;
-  --win: #3ddc97;
-  --loss: #ff6b6b;
+  --bg: var(--vr-dash-bg);
+  --bg-elevated: var(--vr-dash-panel-2);
+  --panel: var(--vr-dash-panel);
+  --panel-2: var(--vr-dash-panel-2);
+  --line: var(--vr-dash-line);
+  --line-strong: var(--vr-dash-line-strong);
+  --text: var(--vr-white);
+  --muted: var(--vr-slate);
+  --accent: var(--vr-red);
+  --teal: var(--vr-slate);
+  --ally: var(--vr-white);
+  --enemy: var(--vr-red);
+  --win: var(--vr-dash-win);
+  --loss: var(--vr-dash-loss);
   color-scheme: dark;
 }
 
@@ -29,8 +31,9 @@ body,
 }
 
 body {
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-  font-size: 13px;
+  font-family: var(--vr-font);
+  font-size: 14px;
+  letter-spacing: 0.01em;
   color: var(--text);
   -webkit-font-smoothing: antialiased;
   user-select: none;
@@ -96,6 +99,18 @@ select {
   opacity: 0.7;
 }
 
+/* Engine status: makes a blocked sign-in legible instead of a silent dash. */
+.status-note {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 32ch;
+}
+
 .agent-icon {
   position: relative;
   display: inline-flex;
@@ -154,163 +169,251 @@ select {
 }
 
 /* ---------- overlay ---------- */
+/* Everything below is expressed in design-tokens.css: one accent, one 45°
+   chamfer, hairline borders, no radius (except rank badges), no shadow, no
+   blur, no gradient, no motion except the show/hide fade. */
 
-.overlay-root {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  height: 100%;
-  background: rgba(8, 13, 19, 0.82);
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
+.vr-root {
+  position: fixed;
+  inset: 0;
   pointer-events: none;
+  animation: vr-fade-in var(--vr-fade-ms) ease-out both;
 }
 
-.overlay-head {
+/* Dropping the filled animation lets the transition own the opacity again. */
+.vr-root.is-leaving {
+  animation: none;
+  opacity: 0;
+  transition: opacity var(--vr-fade-ms) linear;
+}
+
+@keyframes vr-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* The 1px hairline is painted by this element and the surface sits 1px inside
+   it, so the chamfer edge keeps its border instead of being clipped away. */
+.vr-panel {
+  position: relative;
+  width: var(--vr-panel-width);
+  height: 100%;
+  background: var(--vr-line);
+  clip-path: var(--vr-clip);
+}
+
+.vr-panel__fill {
+  position: absolute;
+  inset: var(--vr-hairline);
+  display: flex;
+  flex-direction: column;
+  padding: var(--vr-panel-pad);
+  background: var(--vr-surface);
+  clip-path: var(--vr-clip-inner);
+}
+
+.vr-title {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 2px;
+  gap: var(--vr-gap-tight);
+  height: var(--vr-header-height);
+  margin: calc(var(--vr-panel-pad) * -1) calc(var(--vr-panel-pad) * -1) 0;
+  padding: 0 var(--vr-panel-pad);
+  background: var(--vr-surface-header);
+  border-bottom: var(--vr-hairline) solid var(--vr-line);
+  /* Only reachable when click-through is off: that is the drag handle. */
+  pointer-events: auto;
+  cursor: grab;
 }
 
-.overlay-brand {
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  font-size: 11px;
-  color: var(--accent);
+.vr-title:active {
+  cursor: grabbing;
 }
 
-.overlay-status {
+.vr-title__mark {
+  width: 2px;
+  height: 12px;
+  background: var(--vr-red);
+  flex: none;
+}
+
+.vr-title__phase {
+  font-size: var(--vr-text-title);
+  font-weight: 600;
+  letter-spacing: var(--vr-tracking-title);
+  text-transform: uppercase;
+  color: var(--vr-text);
+  white-space: nowrap;
+}
+
+.vr-title__status {
   margin-left: auto;
-  color: var(--muted);
-  font-size: 11px;
+  font-size: 10px;
+  letter-spacing: var(--vr-tracking-label);
+  text-transform: uppercase;
+  color: var(--vr-text-muted);
+  white-space: nowrap;
 }
 
-.overlay-columns {
+.vr-cols,
+.vr-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  flex: 1;
-  min-height: 0;
+  grid-template-columns:
+    var(--vr-icon-size)
+    minmax(0, 1fr)
+    var(--vr-badge-size)
+    var(--vr-col-rr)
+    var(--vr-col-level)
+    var(--vr-col-kd)
+    var(--vr-col-wr);
+  align-items: center;
+  column-gap: var(--vr-col-gap);
 }
 
-.column {
+.vr-cols {
+  height: var(--vr-labels-height);
+  padding-bottom: 2px;
+  font-size: var(--vr-text-label);
+  letter-spacing: var(--vr-tracking-label);
+  text-transform: uppercase;
+  color: var(--vr-text-muted);
+}
+
+.vr-team {
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 
-.column-title {
-  margin: 0 0 4px;
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
+.vr-team__title {
+  display: flex;
+  align-items: center;
+  height: var(--vr-team-title-height);
+  margin: 0;
+  font-size: var(--vr-text-label);
   font-weight: 600;
+  letter-spacing: var(--vr-tracking-label);
+  text-transform: uppercase;
+  color: var(--vr-text);
 }
 
-.column-list {
-  list-style: none;
+/* The single accent use in the roster. */
+.vr-team__title--enemy {
+  color: var(--vr-red);
+}
+
+.vr-rows {
+  display: flex;
+  flex-direction: column;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  list-style: none;
 }
 
-.row {
-  display: grid;
-  grid-template-columns: 30px 1fr auto;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 7px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.035);
-  border-left: 2px solid transparent;
+.vr-row {
+  height: var(--vr-row-height);
+  font-size: var(--vr-text-body);
+  color: var(--vr-text);
+  font-variant-numeric: tabular-nums;
 }
 
-.row-ally {
-  border-left-color: var(--ally);
+.vr-row--self {
+  position: relative;
+  background: var(--vr-surface-self);
 }
 
-.row-enemy {
-  border-left-color: var(--enemy);
+.vr-row--self::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--vr-red);
 }
 
-.row-empty {
+.vr-agent {
   display: block;
-  color: var(--muted);
-  font-size: 11px;
-  border-left-color: var(--line-strong);
+  width: var(--vr-icon-size);
+  height: var(--vr-icon-size);
+  object-fit: cover;
 }
 
-.row-main {
-  min-width: 0;
-}
-
-.row-top {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.row-name {
-  font-weight: 600;
-  font-size: 12px;
-  white-space: nowrap;
+.vr-name {
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
+  letter-spacing: 0.01em;
 }
 
-.tag-you {
-  font-size: 9px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--accent);
-  border: 1px solid rgba(255, 70, 85, 0.5);
-  border-radius: 3px;
-  padding: 0 3px;
+.vr-num {
+  text-align: right;
+  font-family: var(--vr-font-numeric);
+  font-size: var(--vr-text-figure);
+  font-variant-numeric: tabular-nums;
 }
 
-.row-rank {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 1px;
-  font-size: 11px;
-  min-width: 0;
+/* Missing data: a muted dash, never an empty cell or a placeholder icon. */
+.vr-dash {
+  color: var(--vr-text-muted);
 }
 
-.row-rank-name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.vr-row > .vr-dash {
+  justify-self: center;
 }
 
-.row-rr {
-  color: var(--muted);
-  white-space: nowrap;
+.vr-separator {
+  position: relative;
+  height: var(--vr-separator-height);
+  flex: none;
 }
 
-.row-rr em {
-  margin-left: 3px;
-  font-size: 10px;
+.vr-separator::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--vr-line-soft);
 }
 
-.row-stats {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 1px;
-  font-size: 10.5px;
-  color: var(--muted);
-  white-space: nowrap;
+/* Condensed modes. The window is sized to min(natural, 40% of the screen
+   height) by `overlay_ui::place`, so these breakpoints fire exactly when the
+   panel would otherwise overflow: rows shrink, then the label strips go. */
+@media (max-height: 405px) {
+  :root {
+    --vr-row-height: var(--vr-row-height-compact);
+    --vr-header-height: 24px;
+    --vr-labels-height: 16px;
+    --vr-team-title-height: 16px;
+  }
 }
 
-.row-kd strong {
-  color: var(--text);
-  font-weight: 600;
+@media (max-height: 357px) {
+  :root {
+    --vr-row-height: var(--vr-row-height-dense);
+    --vr-header-height: 22px;
+    --vr-team-title-height: 15px;
+  }
+
+  .vr-cols {
+    display: none;
+  }
+}
+
+@media (max-height: 315px) {
+  :root {
+    --vr-header-height: 20px;
+    --vr-row-height: 21px;
+    --vr-team-title-height: 14px;
+    --vr-text-body: 13px;
+    --vr-text-figure: 12px;
+  }
 }
 
 /* ---------- dashboard ---------- */

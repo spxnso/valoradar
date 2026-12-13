@@ -18,7 +18,11 @@ export const getMeta = () => invoke<Meta>("get_meta");
 export const getDiagnostics = () => invoke<Diagnostics>("get_diagnostics");
 export const flushCache = () => invoke<void>("flush_cache");
 export const hideOverlay = () => invoke<void>("hide_overlay");
+/** Persists where the user dragged the panel (Rust reads the window position). */
+export const saveOverlayPosition = () => invoke<void>("save_overlay_position");
 
 /** Event names emitted by the Rust side. */
 export const SNAPSHOT_EVENT = "valoradar://snapshot";
 export const PROFILE_EVENT = "valoradar://profile";
+/** Rust asks the overlay to fade out before it destroys the window. */
+export const OVERLAY_HIDE_EVENT = "valoradar://overlay-hide";
