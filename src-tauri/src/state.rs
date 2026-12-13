@@ -394,6 +394,21 @@ impl Engine {
             return;
         }
 
+        // The lobby payload is also where the mode comes from: `queueID` for
+        // everything current, `gameMode` for the older shapes.
+        let mode = crate::modes::detect(&value);
+        // Log a registry gap once per queue id, not once per poll: the poll is
+        // every few seconds and a chatty log is its own performance problem.
+        if !mode.known && read(&self.shared.snapshot).game_mode.queue != mode.queue {
+            eprintln!(
+                "valoradar: unknown queue \"{}\" — falling back to the generic stat set",
+                mode.queue
+            );
+        }
+        self.shared.publish(|snapshot| {
+            snapshot.game_mode = mode.clone();
+        });
+
         let puuid = read(&self.shared.snapshot).self_puuid.clone();
         let mut players = match phase {
             Phase::InMatch => roster::parse_coregame(&value, &puuid),

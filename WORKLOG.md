@@ -255,7 +255,7 @@ CSS gzipped), `pnpm tauri build` (release exe, size recorded in README).
 
 ---
 
-## Final summary — what changed in this pass
+## Final summary — pass 1 (product shell)
 
 The product surface now covers the whole journey, in the 13.06 client's own
 language: a three-step first run that cannot dead-end, an overview built around
@@ -283,3 +283,153 @@ new requests. (3) Verify the lockfile → rank path against a live client with t
 release exe, including the "session expired" banner. (4) A tray menu with
 "show dashboard" and "pause overlay", which is the one Windows convention this
 app is still missing.
+
+
+---
+
+## 2026-12-14 · Chunk 4 — Data bugs, mode registry, player profiles
+
+**Scope.** Four wrong numbers (HS% 0, RR 0, map "UNKNOWN", agent "unknown"), a
+mode-aware overlay, a single shared lookup module, and clickable player pages.
+
+### Root causes, each confirmed against a real payload
+
+Captured payloads live in `%TEMP%\riotraw\` (values.json for the MMR shape).
+Every fix below is a parser fix, not a UI patch.
+
+1. **HS% always `0`.** Shot counts are *not* in `players[].stats`. Riot reports
+   them per round, per player, per victim:
+   `roundResults[].playerStats[].damage[] = {headshots, bodyshots, legshots}`.
+   The old code read a field that does not exist, so the sum was 0 and the UI
+   printed `0%`. `stats::shots_for` now sums the damage array over every round;
+   `MatchDetail::shots_known` records whether the payload actually carried shot
+   data, and `hs_pct()` is `Option<f64>`. Verified live: 22 head / 33 body /
+   4 leg → `37.3%`. When the array is missing (older match, spectator gap) the
+   row renders a muted dash.
+
+2. **RR showed `0`.** Since ~13.10 `competitiveupdates` returns the last N
+   matches **regardless of queue**. Unranked entries (`abilitydraftarena`,
+   `skirmish2v2`, deathmatch) carry `TierAfterUpdate: 0` and
+   `RankedRatingAfterUpdate: 0`, and the graph plotted them, flattening the curve
+   to zero. `stats::parse_rr_history` now keeps only ranked queues and carries
+   the queue id per point; `RankInfo` gained `rr_known` / `delta_known` so a real
+   `0 RR` (a player who just deranked to 0) stays distinct from "not reported".
+   The overlay/dashboard print `–` for the unknown case, `0` for the real one.
+
+3. **Map `UNKNOWN`.** `matchInfo.mapId` in every 2026 payload is a blueprint
+   path (`/Game/Maps/Jam/Jam`, `/Game/Maps/AbilityDraft/AbilityDraft`), not a
+   uuid, so the uuid-keyed table missed. `assets::parse_maps` now reads `mapUrl`
+   plus `splash`, stores `MapAsset { uuid, name, splash, key }`, and the lookup
+   normalises paths (`gamedata::key`: last path segment, no `_C` suffix,
+   lowercased). Every match row keeps the raw `mapId` so a late asset load can
+   re-resolve it.
+
+4. **Agent `unknown`.** Not a mapping bug: the uuids resolved fine. The real
+   cause was ordering — profile rows were assembled before the asset cache
+   finished loading and were never rebuilt afterwards, so the first paint stuck
+   at "unknown". `profile::remap` + `Shared::remap_profile()` run on asset load;
+   `roster` and `players` re-resolve through the same module. Also filters
+   non-playable entries (`isPlayableCharacter: false`) so a sentinel never wins a
+   lookup.
+
+### The shared lookup (`gamedata.rs`)
+
+One module turns any alias — uuid, uppercased uuid, blueprint path, display name
+— into an agent/map/tier. `GameData` is handed to the frontend **once** as a map
+keyed by every alias, so React does one object read instead of re-implementing
+the rules; `src/lib/gamedata.ts` loads it once per process and exposes
+`agentOf` / `mapOf` / `tierOf` / `modeOf`. Unit tests use captured samples:
+agents (13.11), maps (13.11), tiers (13.11) plus malformed input.
+
+### The mode registry (`modes.rs`)
+
+Data-driven on purpose: `queueID` → `gameMode` blueprint → `isRanked`, and an
+unknown queue gets a prettified name (`future_mode_9000` → "Future Mode 9000"),
+the generic columns and one log line (never a broken UI).
+
+| Queue | Name | Ranked | Teams | Columns |
+| --- | --- | --- | --- | --- |
+| `competitive`, `premier` | Competitive / Premier | yes | 2 | RR · K/D · WR · HS |
+| `unrated`, `swiftplay`, `spikerush`, `escalation`, `oneforall`, `retake`, `replication`, `skirmish2v2` | casual | no | 2 | LVL · K/D · WR · HS |
+| `deathmatch`, `hurm` / `teamdeathmatch`, `gauntlet`, `snowballfight` | score modes | no | 2 (dm: none) | Kills · K/D · HS |
+| `abilitydraftarena` | Ability Draft Arena | no | **no** (up to 8 `Team_N`) | Kills · K/D · HS |
+| `custom` | Custom | payload | 2 | RR if ranked, else LVL · K/D · WR · HS |
+| anything else | prettified id | payload | 2 | K/D · WR · HS |
+
+Mode detection feeds three surfaces from one value: the overlay column set, the
+rank-badge visibility (never shown in an unranked queue) and the dashboard's
+current-match page. `ModeInfo.known` is what the engine logs once per queue.
+
+### Overlay
+
+Column widths come from a spec table (`COLUMN_SPECS`) and are injected as one
+`--vr-grid` custom property, so a value swapping in can never change a width.
+Ranked keeps the badge + RR; score modes drop the badge column entirely and show
+`K · K/D · HS`; the free-for-all list is rendered without an allies/enemies split
+(deathmatch has no teams). The overlay stays click-through — the "view in
+dashboard" affordance is the dashboard's **Current match** tab, which lists the
+same ten rows with party markers.
+
+### Player profiles
+
+`GET_PLAYER_PROFILE(puuid)` builds the page from the same read-only endpoints
+(`/mmr`, `competitiveupdates`, `match-history` + `match-details`), with a 300 s
+TTL cache and a pure `players::assemble` that is unit-tested against captured
+payloads. The page shows hero (badge, RR, peak, K/D, HS%, WR), RR graph, most
+played agents, recent maps and match history. Zero public data degrades to
+dashes plus an empty state. Reachable from a current-match row and from the Riot
+ID search box (the local directory of seen players — Riot has no public
+name → PUUID endpoint).
+
+### What was verified against real data vs. what is registry-only
+
+* **Real payloads:** competitive, deathmatch and abilitydraftarena rosters; MMR;
+  competitive updates (ranked + unranked entries); match details with shots.
+* **Registry-only (no live capture available):** gauntlet, team deathmatch,
+  snowball fight, escalation, oneforall, retake, replication. Their column sets
+  are the conservative ones (score modes get kills/K/D/HS, casual get
+  level/K/D/WR/HS), so an unverified mode cannot invent a number.
+* **Mock covers:** all three cycles (competitive → deathmatch → arena), an
+  incognito row, a brand-new account with no stats, a player with no shot data,
+  two parties, and match history spanning competitive, deathmatch, unrated,
+  `hurm`, arena and an unknown `future_mode_9000` queue.
+
+### Deliberate omissions
+
+* **`placement` column** exists in `StatColumn` for battle-royale-style payloads
+  but no endpoint reports a placement today. No mode selects it, and if one ever
+  does the cell renders a dash rather than a guessed rank.
+* **Kills column** is the kill total over the loaded recent matches, not the
+  single match's score: the core-game payload carries no per-match kill ladder,
+  and inventing one would mean a per-player match-detail fetch — exactly the
+  redundant request the performance budget forbids.
+* **Overlay party markers** are omitted on purpose: at 320 px the gutter is the
+  only free space, and a marker there competes with the agent icon. Parties are
+  marked in the dashboard's current-match page instead.
+
+### Verification harness
+
+`VALORADAR_MOCK_QUEUE`, `VALORADAR_MOCK_HOLD` and `VALORADAR_MOCK_OVERLAY`
+(documented in README) make a screenshot run deterministic: one queue, no menu
+pause, panel pinned open without a key press. The pin only applies while
+`snapshot.mode == "mock"`.
+
+### Addendum — free-for-all geometry
+
+A deathmatch lobby seats twelve, and twelve 30 px rows plus the header bands is
+444 px: 12 px over the 40 % height budget at 1080p. Rather than clipping the last
+two players or widening the panel, free-for-all lists use a 28 px row
+(`--vr-row-height-ffa`): 12 rows + chrome = 420 px, inside the budget. The height
+is now derived from the roster (`overlay_ui::natural_height_for` /
+`place_for`), the window is re-laid out only when the row count actually changes
+(`Shared::overlay_rows`), and two tests pin the numbers: a full twelve-player
+deathmatch fits the budget, and a free-for-all panel still never reaches the
+kill-feed zone at 720p, 1080p or 1440p.
+
+**Verification status at time of writing.** Rust checks are green
+(`cargo test` 147 passing, `cargo clippy --all-targets -- -D warnings`,
+`cargo fmt`). The screenshot pass was paused because VALORANT was running
+exclusively fullscreen on the review machine: an always-on-top window cannot be
+composited there, and forcing one over a live game is exactly what this app must
+never do. Screenshots are taken once the game is closed, with
+`VALORADAR_MOCK_*` and a mock-only dashboard tab selector.

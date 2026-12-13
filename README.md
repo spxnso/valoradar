@@ -72,6 +72,17 @@ pnpm mock               # mock mode: fake data, no Valorant needed
 from runner args, the second passes `--mock` to the app). The app also honours
 `VALORADAR_MOCK=1`.
 
+Three optional variables make mock runs reproducible for screenshots and QA:
+
+```bash
+VALORADAR_MOCK_QUEUE=deathmatch pnpm mock   # cycle one queue instead of the three
+VALORADAR_MOCK_HOLD=1           pnpm mock   # skip the menu pause, start in a lobby
+VALORADAR_MOCK_OVERLAY=1        pnpm mock   # pin the overlay open (no key press)
+```
+
+None of them affect a live session: `--mock` prints `mock` in the diagnostics bar
+and in the snapshot, and the overlay pin is ignored outside mock mode.
+
 Release build:
 
 ```bash
@@ -132,6 +143,9 @@ destroyed when the phase changes back.
 | `stats` | MMR, RR history, match history and match-detail parsing |
 | `cache` | per-PUUID TTL cache, atomically persisted JSON |
 | `assets` | valorant-api agents/tiers/maps, disk cache, offline fallbacks |
+| `gamedata` | the one place an agent, map or tier id becomes a name/icon |
+| `modes` | queue registry: display name, ranked flag, which stat columns apply |
+| `players` | any player's profile: fetch, roll-ups, Riot ID search |
 | `profile` | own profile, RR curve, match history |
 | `settings` | persisted user settings |
 | `shared` | snapshot/profile state, overlay visibility, diagnostics |

@@ -8,31 +8,59 @@ import {
 } from "../lib/api";
 import { riotId } from "../lib/format";
 import { profileStore, useProfile, useSnapshot } from "../lib/store";
-import type { Diagnostics, Meta, Settings } from "../lib/types";
+import type { Diagnostics, DirectoryEntry, Meta, Settings } from "../lib/types";
 import { Onboarding } from "./Onboarding";
 import {
   AgentRoll,
   EmptyState,
   HeroCard,
+  LiveRoster,
+  MapRoll,
   MatchSummary,
   MatchTable,
   RecentForm,
+  rollMaps,
   RrGraph,
   StatusBanner,
   TrendTiles,
 } from "./panels";
+import { PlayerPage } from "./PlayerPage";
+import { PlayerSearch } from "./Search";
 import { DiagnosticsBar, SettingsPanel } from "./SettingsPanel";
 
-type Tab = "overview" | "matches" | "settings";
+type Tab = "overview" | "matches" | "live" | "settings";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "matches", label: "Matches" },
+  { id: "live", label: "Current match" },
   { id: "settings", label: "Settings" },
 ];
 
+/** Which page the main window shows: a tab, or one player's profile. */
+type View =
+  | { kind: "tabs"; tab: Tab }
+  | { kind: "player"; puuid: string; name: string; from: Tab };
+
 /**
- * Main window: own profile, RR graph, match history, settings.
+ * Screenshot harness: `VITE_MOCK_TAB` / `VITE_MOCK_PLAYER` open a given screen
+ * on first paint so a review run does not need synthetic clicks. Both are
+ * inlined at build time and are simply absent from a normal build.
+ */
+function initialView(): View {
+  const player = import.meta.env.VITE_MOCK_PLAYER;
+  if (player) {
+    return { kind: "player", puuid: player, name: "Mock Player", from: "live" };
+  }
+  const tab = import.meta.env.VITE_MOCK_TAB;
+  if (tab === "matches" || tab === "live" || tab === "settings") {
+    return { kind: "tabs", tab };
+  }
+  return { kind: "tabs", tab: "overview" };
+}
+
+/**
+ * Main window: own profile, RR graph, match history, current match and settings.
  *
  * Data arrives as events; the only invokes are the initial settings/meta read,
  * a diagnostics read when the snapshot revision changes (IPC only, no network)
@@ -41,7 +69,7 @@ const TABS: { id: Tab; label: string }[] = [
 export function Dashboard() {
   const snapshot = useSnapshot();
   const profile = useProfile();
-  const [tab, setTab] = useState<Tab>("overview");
+  const [view, setView] = useState<View>(initialView);
   const [settings, setSettingsState] = useState<Settings | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
@@ -104,14 +132,42 @@ export function Dashboard() {
 
   const finishOnboarding = useCallback(() => {
     changeSettings({ onboarded: true });
-    setTab("overview");
+    setView({ kind: "tabs", tab: "overview" });
   }, [changeSettings]);
 
+  /** Opening a player keeps the tab to return to. */
+  const openPlayer = useCallback((puuid: string, name: string, from: Tab) => {
+    setView({ kind: "player", puuid, name, from });
+  }, []);
+
+  const openEntry = useCallback(
+    (entry: DirectoryEntry) => {
+      openPlayer(
+        entry.puuid,
+        riotId(entry.name, entry.tag),
+        view.kind === "tabs" ? view.tab : "live",
+      );
+    },
+    [openPlayer, view],
+  );
+
+  const openFromRoster = useCallback(
+    (puuid: string) => {
+      const player = snapshot.roster.find((entry) => entry.puuid === puuid);
+      openPlayer(
+        puuid,
+        player ? riotId(player.name, player.tag) : "Player",
+        "live",
+      );
+    },
+    [openPlayer, snapshot.roster],
+  );
+
+  const mapRoll = useMemo(() => rollMaps(profile.matches), [profile.matches]);
+
   const offline = snapshot.phase === "offline";
-  const signedOut = useMemo(() => {
-    const note = snapshot.note.toLowerCase();
-    return signedOutNote(note);
-  }, [snapshot.note]);
+  const signedOut = useMemo(() => signedOutNote(snapshot.note.toLowerCase()), [snapshot.note]);
+  const tab = view.kind === "tabs" ? view.tab : null;
 
   if (!settings) {
     return (
@@ -149,14 +205,24 @@ export function Dashboard() {
           {TABS.map((entry) => (
             <button
               key={entry.id}
-              className={tab === entry.id ? "tab tab--active" : "tab"}
-              onClick={() => setTab(entry.id)}
+              className={
+                tab === entry.id
+                  ? "tab tab--active"
+                  : entry.id === "live" && snapshot.roster.length > 0
+                    ? "tab tab--live"
+                    : "tab"
+              }
+              onClick={() => setView({ kind: "tabs", tab: entry.id })}
             >
               {entry.label}
+              {entry.id === "live" && snapshot.roster.length > 0 ? (
+                <span className="tab__dot" aria-hidden="true" />
+              ) : null}
             </button>
           ))}
         </nav>
         <span className="spacer" />
+        <PlayerSearch onSelect={openEntry} />
         <div className="topbar__status">
           <span className={`phase-chip phase-${snapshot.phase}`}>
             {snapshot.phase === "agent_select"
@@ -204,6 +270,14 @@ export function Dashboard() {
       </div>
 
       <main className="content">
+        {view.kind === "player" ? (
+          <PlayerPage
+            puuid={view.puuid}
+            fallbackName={view.name}
+            onBack={() => setView({ kind: "tabs", tab: view.from })}
+          />
+        ) : null}
+
         {tab === "overview" ? (
           <div className="overview">
             <HeroCard
@@ -214,18 +288,24 @@ export function Dashboard() {
             />
             <TrendTiles profile={profile} />
             <RrGraph profile={profile} />
-            <RecentForm matches={profile.matches} onSeeAll={() => setTab("matches")} />
+            <RecentForm
+              matches={profile.matches}
+              onSeeAll={() => setView({ kind: "tabs", tab: "matches" })}
+            />
             <section className="card card--wide">
               <div className="card-head">
                 <h2 className="card-title">Match history</h2>
-                <button className="link" onClick={() => setTab("matches")}>
+                <button
+                  className="link"
+                  onClick={() => setView({ kind: "tabs", tab: "matches" })}
+                >
                   All matches →
                 </button>
               </div>
               {profile.matches.length === 0 ? (
                 <EmptyState
-                  title="No competitive games yet"
-                  detail="Play a ranked game and the result shows up here within a second."
+                  title="No games yet"
+                  detail="Play any mode and the result shows up here within a second."
                 />
               ) : (
                 <MatchTable matches={profile.matches.slice(0, 6)} compact />
@@ -248,14 +328,37 @@ export function Dashboard() {
                 {profile.matches.length === 0 ? (
                   <EmptyState
                     title="No matches to show"
-                    detail="Competitive games appear here with kills, headshots and RR change."
+                    detail="Every mode appears here with kills, headshots and RR where the ladder applies."
                   />
                 ) : (
                   <MatchTable matches={profile.matches} />
                 )}
               </section>
-              <AgentRoll matches={profile.matches} />
+              <div className="matches__side">
+                <AgentRoll matches={profile.matches} />
+                <MapRoll maps={mapRoll} />
+              </div>
             </div>
+          </div>
+        ) : null}
+
+        {tab === "live" ? (
+          <div className="live-page">
+            <section className="card live-card">
+              <LiveRoster
+                players={snapshot.roster}
+                mode={snapshot.gameMode}
+                fetching={snapshot.fetching}
+                inGame={
+                  snapshot.phase === "agent_select" || snapshot.phase === "in_match"
+                }
+                onSelect={openFromRoster}
+              />
+            </section>
+            <p className="live-page__hint">
+              The in-game overlay stays click-through: hold the scoreboard key in
+              game, then open a row here to read that player&apos;s history.
+            </p>
           </div>
         ) : null}
 

@@ -18,7 +18,12 @@ use crate::stats::{RankInfo, RecentStats};
 use crate::util::{read_json_file, write_json_file};
 
 /// Cache file schema; bump when the shape changes.
-const SCHEMA: u32 = 1;
+///
+/// v2: `RankInfo` gained `rr_known` / `delta_known` / `queue` and `MatchRow`
+/// gained nullable `hs_pct` / `rr_delta` plus `map_id` / `agent_id`. Old files
+/// are dropped instead of half-migrated: the cache is a convenience, and a
+/// stale entry must never resurface a `0` the UI would show as a real number.
+const SCHEMA: u32 = 2;
 /// Rank data stays valid for two hours.
 pub const RANK_TTL_SECS: i64 = 2 * 60 * 60;
 /// Recent-match aggregates stay valid for six hours.
@@ -197,6 +202,21 @@ impl Cache {
         self.dirty.store(true, Ordering::Relaxed);
     }
 
+    /// Every cached player, for the Riot ID search.
+    ///
+    /// Cloned on demand: the directory is only read when the user opens the
+    /// search, never on a poll.
+    pub fn entries(&self) -> Vec<(String, CachedPlayer)> {
+        let entries = self
+            .entries
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        entries
+            .iter()
+            .map(|(puuid, entry)| (puuid.clone(), entry.clone()))
+            .collect()
+    }
+
     /// True when memory changed since the last flush.
     pub fn is_dirty(&self) -> bool {
         self.dirty.load(Ordering::Relaxed)
@@ -259,10 +279,13 @@ mod tests {
         RankInfo {
             tier: 16,
             rr: 42,
+            rr_known: true,
             delta: 18,
+            delta_known: true,
             peak: 18,
             wins: 25,
             level: 210,
+            queue: "competitive".to_string(),
         }
     }
 
@@ -277,6 +300,7 @@ mod tests {
             RecentStats {
                 matches: 5,
                 wins: 3,
+                losses: 2,
                 kills: 80,
                 deaths: 60,
                 ..RecentStats::default()

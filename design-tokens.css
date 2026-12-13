@@ -71,6 +71,9 @@
   --vr-row-height: 30px;
   --vr-row-height-compact: 26px;
   --vr-row-height-dense: 24px;
+  /* Free-for-all lists (deathmatch, arena) run tighter so a full twelve-player
+     lobby still fits the 40 % height budget. Mirrors overlay_ui::FFA_ROW_HEIGHT. */
+  --vr-row-height-ffa: 28px;
   --vr-header-height: 28px;
   --vr-labels-height: 16px;
   --vr-team-title-height: 20px;

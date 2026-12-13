@@ -26,11 +26,14 @@ pub mod cache;
 pub mod commands;
 pub mod endpoints;
 pub mod error;
+pub mod gamedata;
 pub mod hotkey;
 pub mod http;
 pub mod lockfile;
 pub mod mock;
+pub mod modes;
 pub mod overlay_ui;
+pub mod players;
 pub mod profile;
 pub mod roster;
 pub mod settings;
@@ -58,6 +61,9 @@ pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
             commands::get_settings,
             commands::set_settings,
             commands::get_meta,
+            commands::get_game_data,
+            commands::get_player_profile,
+            commands::search_players,
             commands::get_diagnostics,
             commands::hide_overlay,
             commands::save_overlay_position,
@@ -150,8 +156,10 @@ async fn load_assets(shared: Arc<Shared>) {
         eprintln!("valoradar: asset cache write failed: {err}");
     }
     *write(&shared.assets) = merged;
-    // Ranks need the tier ladder, which may have just arrived.
+    // Ranks need the tier ladder, which may have just arrived — and so do the
+    // agent portraits, map names and badges of rows built before this point.
     shared.rebuild_roster();
+    shared.remap_profile();
 }
 
 /// Writes the player cache at most every [`CACHE_FLUSH_INTERVAL_SECS`] seconds.

@@ -14,6 +14,10 @@ use crate::error::{Error, Result};
 use crate::util::{json_bool, json_i64, json_path, json_str};
 
 /// Which side of the lobby a player is on.
+///
+/// Two-team modes report `Blue`/`Red`. Arena modes report `Team_1`…`Team_8` and
+/// deathmatch reports nothing, which is why the raw label is kept: the overlay
+/// only splits into two columns when the mode says it is team based.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Team {
@@ -22,6 +26,8 @@ pub enum Team {
     Blue,
     /// Defending side first half.
     Red,
+    /// Anything that is not one of the two classic sides.
+    Other,
 }
 
 impl Team {
@@ -29,7 +35,10 @@ impl Team {
     pub fn parse(raw: Option<&str>) -> Self {
         match raw.map(str::trim) {
             Some(value) if value.eq_ignore_ascii_case("red") => Self::Red,
-            _ => Self::Blue,
+            Some(value) if value.eq_ignore_ascii_case("blue") => Self::Blue,
+            Some("") => Self::Blue,
+            Some(_) => Self::Other,
+            None => Self::Blue,
         }
     }
 }
@@ -54,6 +63,10 @@ pub struct RosterPlayer {
     pub incognito: bool,
     /// Account level reported by the roster, 0 when hidden.
     pub level: i64,
+    /// Raw team label (`Red`, `Team_3`, empty in free-for-all modes).
+    pub team_label: String,
+    /// Party uuid: players queued together share it. Empty when not exposed.
+    pub party_id: String,
 }
 
 impl RosterPlayer {
@@ -147,6 +160,17 @@ fn parse_entry(entry: &Value, team: Team) -> Option<RosterPlayer> {
     let agent = json_str(entry, "CharacterID")
         .or_else(|| json_str(entry, "CharacterId"))
         .unwrap_or_default();
+    let party_id = json_str(entry, "PartyID")
+        .or_else(|| json_str(entry, "partyId"))
+        .or_else(|| {
+            json_path(entry, &["PlayerIdentity", "PartyID"])
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+        })
+        .unwrap_or_default();
+    let team_label = json_str(entry, "TeamID")
+        .or_else(|| json_str(entry, "teamId"))
+        .unwrap_or_default();
 
     Some(RosterPlayer {
         puuid,
@@ -159,6 +183,8 @@ fn parse_entry(entry: &Value, team: Team) -> Option<RosterPlayer> {
         agent,
         incognito,
         level,
+        team_label,
+        party_id,
     })
 }
 
@@ -168,8 +194,23 @@ pub fn finalize(mut players: Vec<RosterPlayer>, own_puuid: &str) -> Vec<RosterPl
         .iter()
         .find(|player| !own_puuid.is_empty() && player.puuid == own_puuid)
         .map_or(Team::Blue, |player| player.team);
+    // More than two labels means an arena/free-for-all payload: every player is
+    // their own side, so nothing is an ally.
+    let labels: std::collections::BTreeSet<&str> = players
+        .iter()
+        .map(|player| player.team_label.as_str())
+        .filter(|label| !label.is_empty())
+        .collect();
+    let free_for_all = labels.len() > 2
+        || players
+            .iter()
+            .any(|player| matches!(player.team, Team::Other));
     for player in &mut players {
-        player.ally = player.team == own_team;
+        player.ally = if free_for_all {
+            !own_puuid.is_empty() && player.puuid == own_puuid
+        } else {
+            player.team == own_team
+        };
     }
     players.sort_by(|a, b| {
         b.ally
@@ -186,6 +227,7 @@ impl Team {
         match self {
             Self::Blue => 0,
             Self::Red => 1,
+            Self::Other => 2,
         }
     }
 }

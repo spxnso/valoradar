@@ -2,8 +2,24 @@ import { memo } from "react";
 import { AgentIcon } from "../components/AgentIcon";
 import { RankBadge } from "../components/RankBadge";
 import { Sparkline } from "../components/Sparkline";
-import { deltaLabel, percent, ratio, relativeTime } from "../lib/format";
-import type { MatchRow, Profile } from "../lib/types";
+import {
+  count,
+  DASH,
+  deltaLabel,
+  matchDate,
+  outcomeLabel,
+  percent,
+  ratio,
+  relativeTime,
+} from "../lib/format";
+import type {
+  MapStat,
+  MatchRow,
+  ModeInfo,
+  PlayerView,
+  Profile,
+  RrPoint,
+} from "../lib/types";
 
 /* ------------------------------------------------------------------ hero */
 
@@ -14,7 +30,7 @@ interface HeroProps {
   fallbackName: string;
 }
 
-/** Own profile hero: large badge, Riot ID, RR, peak and the five-game form. */
+/** Own profile hero: large badge, Riot ID, RR, peak and the last-games form. */
 export const HeroCard = memo(function HeroCard({
   profile,
   name,
@@ -42,9 +58,9 @@ export const HeroCard = memo(function HeroCard({
           {display}
         </h1>
         <p className="hero__meta">
-          <span>LEVEL {profile.level || "—"}</span>
+          <span>LEVEL {count(profile.level)}</span>
           <span className="dot-sep" />
-          <span>PEAK {profile.peakName || "—"}</span>
+          <span>PEAK {profile.peakName || DASH}</span>
           <span className="dot-sep" />
           <span>{profile.wins || 0} WINS THIS ACT</span>
         </p>
@@ -56,13 +72,15 @@ export const HeroCard = memo(function HeroCard({
             {rank}
           </span>
           <span className="hero__rr-value">
-            {profile.rankTier || hasProfile ? profile.rr : "—"}
+            {profile.rr === null ? DASH : profile.rr}
             <span className="hero__rr-unit">RR</span>
           </span>
           {profile.rrDelta ? (
             <span
               className={
-                profile.rrDelta > 0 ? "hero__delta delta-up" : "hero__delta delta-down"
+                profile.rrDelta > 0
+                  ? "hero__delta delta-up"
+                  : "hero__delta delta-down"
               }
             >
               {deltaLabel(profile.rrDelta)}
@@ -72,7 +90,7 @@ export const HeroCard = memo(function HeroCard({
       </div>
       <dl className="hero__stats">
         <div>
-          <dt>K/D (5)</dt>
+          <dt>K/D</dt>
           <dd>{ratio(profile.kd)}</dd>
         </div>
         <div>
@@ -107,26 +125,38 @@ interface TrendProps {
 /** Four compact trend tiles drawn from the loaded match rows (last five). */
 export const TrendTiles = memo(function TrendTiles({ profile }: TrendProps) {
   const recent = profile.matches.slice(0, 5);
-  const wins = recent.filter((match) => match.won).length;
-  const form = recent.length > 0 ? `${wins}W–${recent.length - wins}L` : "—";
-  const rrTotal = recent.reduce((sum, match) => sum + match.rrDelta, 0);
+  const wins = recent.filter((match) => match.outcome === "win").length;
+  const form = recent.length > 0 ? `${wins}W–${recent.length - wins}L` : DASH;
+  const rrTotal = recent.reduce((sum, match) => sum + (match.rrDelta ?? 0), 0);
+  const rrKnown = recent.some((match) => match.rrDelta !== null);
+  // The tile values are pooled over exactly the five rows underneath them, so
+  // the headline never disagrees with the series it labels.
+  const kills = recent.reduce((sum, match) => sum + match.kills, 0);
+  const deaths = recent.reduce((sum, match) => sum + match.deaths, 0);
+  const kd = recent.length === 0 ? null : deaths > 0 ? kills / deaths : kills;
+  const shotRows = recent.filter((match) => match.hsPct !== null);
+  const hs =
+    shotRows.length === 0
+      ? null
+      : shotRows.reduce((sum, match) => sum + (match.hsPct ?? 0), 0) /
+        shotRows.length;
 
   return (
     <section className="trends">
       <TrendTile
         label="K/D last 5"
-        value={ratio(profile.kd)}
+        value={ratio(kd)}
         series={recent.map((match) => ratio(match.kd))}
       />
       <TrendTile
         label="HS% last 5"
-        value={percent(profile.hsPct)}
+        value={percent(hs)}
         series={recent.map((match) => percent(match.hsPct))}
       />
       <TrendTile
         label="RR last 5"
-        value={recent.length > 0 ? deltaLabel(rrTotal) : "—"}
-        series={recent.map((match) => deltaLabel(match.rrDelta))}
+        value={rrKnown ? deltaLabel(rrTotal) || "0" : DASH}
+        series={recent.map((match) => deltaLabel(match.rrDelta) || DASH)}
         tone={rrTotal >= 0 ? "neutral" : "loss"}
       />
       <div className="trend-tile">
@@ -134,14 +164,20 @@ export const TrendTiles = memo(function TrendTiles({ profile }: TrendProps) {
         <span className="trend-tile__value">{form}</span>
         <span className="trend-tile__series" aria-hidden="true">
           {recent.length === 0 ? (
-            <span className="series-cell series-cell--empty">—</span>
+            <span className="series-cell series-cell--empty">{DASH}</span>
           ) : (
             recent.map((match) => (
               <span
                 key={match.matchId}
-                className={match.won ? "series-cell" : "series-cell series-cell--loss"}
+                className={
+                  match.outcome === "win"
+                    ? "series-cell"
+                    : match.outcome === "loss"
+                      ? "series-cell series-cell--loss"
+                      : "series-cell series-cell--empty"
+                }
               >
-                {match.won ? "W" : "L"}
+                {match.outcome === "win" ? "W" : match.outcome === "loss" ? "L" : DASH}
               </span>
             ))
           )}
@@ -181,7 +217,7 @@ const TrendTile = memo(function TrendTile({
       </span>
       <span className="trend-tile__series" aria-hidden="true">
         {series.length === 0 ? (
-          <span className="series-cell series-cell--empty">—</span>
+          <span className="series-cell series-cell--empty">{DASH}</span>
         ) : (
           series.map((entry, index) => (
             <span
@@ -203,46 +239,69 @@ const TrendTile = memo(function TrendTile({
 
 /* --------------------------------------------------------------- graph */
 
-interface RrGraphProps {
-  profile: Profile;
+interface RrChartProps {
+  points: RrPoint[];
+  color: string;
+  /** Small hint on the right of the header. */
+  hint?: string;
 }
 
 /** Ranked rating over the loaded history, with the games and date span. */
-export const RrGraph = memo(function RrGraph({ profile }: RrGraphProps) {
-  const points = profile.rrHistory;
+export const RrChart = memo(function RrChart({
+  points,
+  color,
+  hint,
+}: RrChartProps) {
   const values = points.map((point) => point.rr);
   const first = points[0];
   const last = points[points.length - 1];
-  const gain = values.length > 0 ? values[values.length - 1] - values[0] : 0;
   const high = values.length > 0 ? Math.max(...values) : 0;
   const low = values.length > 0 ? Math.min(...values) : 0;
 
   return (
-    <section className="card graph-card">
-      <div className="card-head">
-        <h2 className="card-title">Ranked rating</h2>
-        <span className="card-hint">
-          {points.length > 0 ? `last ${points.length} games` : "no data"}
-          {gain !== 0 ? ` · ${gain > 0 ? "+" : ""}${gain} RR` : ""}
-        </span>
-      </div>
+    <>
       <div className="graph-body">
-        <Sparkline values={values} color={profile.rankColor || "var(--vr-ink)"} />
+        <Sparkline values={values} color={color || "var(--vr-ink)"} />
         {values.length > 1 ? (
           <div className="graph-axis" aria-hidden="true">
-            {[0.25, 0.5, 0.75].map((ratio) => (
-              <span key={ratio} style={{ top: `${ratio * 100}%` }}>
-                {Math.round(high - (high - low) * ratio)}
+            {[0.25, 0.5, 0.75].map((ratioStep) => (
+              <span key={ratioStep} style={{ top: `${ratioStep * 100}%` }}>
+                {Math.round(high - (high - low) * ratioStep)}
               </span>
             ))}
           </div>
         ) : null}
       </div>
       <div className="graph-foot">
-        <span>{first ? relativeTime(first.at) : "—"}</span>
+        <span>{first ? relativeTime(first.at) : DASH}</span>
         <span className="graph-foot__rule" aria-hidden="true" />
-        <span>{last ? relativeTime(last.at) : "—"}</span>
+        <span>{last ? relativeTime(last.at) : DASH}</span>
+        {hint ? <span className="graph-foot__hint">{hint}</span> : null}
       </div>
+    </>
+  );
+});
+
+interface RrGraphProps {
+  profile: Profile;
+}
+
+/** The own-profile card wrapper around [`RrChart`]. */
+export const RrGraph = memo(function RrGraph({ profile }: RrGraphProps) {
+  const points = profile.rrHistory;
+  const values = points.map((point) => point.rr);
+  const gain = values.length > 0 ? values[values.length - 1] - values[0] : 0;
+
+  return (
+    <section className="card graph-card">
+      <div className="card-head">
+        <h2 className="card-title">Ranked rating</h2>
+        <span className="card-hint">
+          {points.length > 0 ? `last ${points.length} ranked games` : "no data"}
+          {gain !== 0 ? ` · ${gain > 0 ? "+" : ""}${gain} RR` : ""}
+        </span>
+      </div>
+      <RrChart points={points} color={profile.rankColor} />
     </section>
   );
 });
@@ -255,7 +314,10 @@ interface RecentProps {
 }
 
 /** Last five results as one dense block: outcome, map, K/D, RR. */
-export const RecentForm = memo(function RecentForm({ matches, onSeeAll }: RecentProps) {
+export const RecentForm = memo(function RecentForm({
+  matches,
+  onSeeAll,
+}: RecentProps) {
   const recent = matches.slice(0, 5);
   return (
     <section className="card recent">
@@ -268,31 +330,42 @@ export const RecentForm = memo(function RecentForm({ matches, onSeeAll }: Recent
       {recent.length === 0 ? (
         <EmptyState
           title="Nothing played yet"
-          detail="Your last five competitive results land here."
+          detail="Your last five results land here, whatever the mode."
         />
       ) : (
         <ul className="recent__list">
           {recent.map((match) => (
             <li
               key={match.matchId}
-              className={match.won ? "recent__row recent__row--win" : "recent__row"}
+              className={
+                match.outcome === "win"
+                  ? "recent__row recent__row--win"
+                  : match.outcome === "loss"
+                    ? "recent__row recent__row--loss"
+                    : "recent__row"
+              }
             >
-              <span className="outcome">
-                {match.won ? "WIN" : "LOSS"}
-              </span>
+              <span className="outcome">{outcomeLabel(match.outcome)}</span>
               <AgentIcon icon={match.agentIcon} name={match.agent || "?"} size={22} />
-              <span className="recent__map">{match.map || "Unknown"}</span>
-              <span className="recent__score">{match.score || "–"}</span>
+              <span className="recent__map">
+                {match.map || "Unknown map"}
+                <span className="recent__mode">{match.mode || match.queue}</span>
+              </span>
+              <span className="recent__score">{match.score || DASH}</span>
               <span className="recent__kd">
                 {ratio(match.kd)}
                 <span className="recent__unit">K/D</span>
               </span>
               <span
                 className={
-                  match.rrDelta >= 0 ? "recent__rr delta-up" : "recent__rr delta-down"
+                  match.rrDelta === null
+                    ? "recent__rr"
+                    : match.rrDelta >= 0
+                      ? "recent__rr delta-up"
+                      : "recent__rr delta-down"
                 }
               >
-                {deltaLabel(match.rrDelta)}
+                {match.rrDelta === null ? DASH : deltaLabel(match.rrDelta)}
               </span>
             </li>
           ))}
@@ -330,18 +403,27 @@ export const MatchTable = memo(function MatchTable({
         {matches.map((match) => (
           <li
             key={match.matchId}
-            className={match.won ? "table__row table__row--win" : "table__row"}
+            className={
+              match.outcome === "win"
+                ? "table__row table__row--win"
+                : match.outcome === "loss"
+                  ? "table__row table__row--loss"
+                  : "table__row"
+            }
           >
-            <span className="outcome">{match.won ? "WIN" : "LOSS"}</span>
+            <span className="outcome-cell">
+              <span className="outcome">{outcomeLabel(match.outcome)}</span>
+              <span className="table__when">{matchDate(match.startedAt)}</span>
+            </span>
             <span className="table__map">
               {match.map || "Unknown map"}
-              <span className="table__queue">{match.queue || "competitive"}</span>
+              <span className="table__queue">{match.mode || match.queue}</span>
             </span>
             <span className="table__agent">
               <AgentIcon icon={match.agentIcon} name={match.agent || "?"} size={22} />
-              <span className="table__agent-name">{match.agent || "—"}</span>
+              <span className="table__agent-name">{match.agent || DASH}</span>
             </span>
-            <span className="num col-score">{match.score || "–"}</span>
+            <span className="num col-score">{match.score || DASH}</span>
             <span className="num col-kda">
               {match.kills}/{match.deaths}/{match.assists}
             </span>
@@ -349,12 +431,14 @@ export const MatchTable = memo(function MatchTable({
             <span className="num col-hs">{percent(match.hsPct)}</span>
             <span
               className={
-                match.rrDelta >= 0
-                  ? "num table__rr delta-up"
-                  : "num table__rr delta-down"
+                match.rrDelta === null
+                  ? "num table__rr"
+                  : match.rrDelta >= 0
+                    ? "num table__rr delta-up"
+                    : "num table__rr delta-down"
               }
             >
-              {deltaLabel(match.rrDelta)}
+              {match.rrDelta === null ? DASH : deltaLabel(match.rrDelta)}
             </span>
           </li>
         ))}
@@ -375,31 +459,39 @@ interface SummaryProps {
  */
 export const MatchSummary = memo(function MatchSummary({ matches }: SummaryProps) {
   const games = matches.length;
-  const wins = matches.filter((match) => match.won).length;
-  const kd = games > 0 ? matches.reduce((sum, match) => sum + match.kd, 0) / games : 0;
+  const wins = matches.filter((match) => match.outcome === "win").length;
+  const losses = matches.filter((match) => match.outcome === "loss").length;
+  const kd =
+    games > 0
+      ? matches.reduce((sum, match) => sum + match.kd, 0) / games
+      : null;
+  const hsRows = matches.filter((match) => match.hsPct !== null);
   const hs =
-    games > 0 ? matches.reduce((sum, match) => sum + match.hsPct, 0) / games : 0;
-  const rr = matches.reduce((sum, match) => sum + match.rrDelta, 0);
+    hsRows.length > 0
+      ? hsRows.reduce((sum, match) => sum + (match.hsPct ?? 0), 0) / hsRows.length
+      : null;
+  const rrKnown = matches.filter((match) => match.rrDelta !== null);
+  const rr = rrKnown.reduce((sum, match) => sum + (match.rrDelta ?? 0), 0);
 
   return (
     <section className="card summary">
       <div className="summary__cell">
         <span className="summary__label">Games</span>
-        <span className="summary__value">{games || "—"}</span>
+        <span className="summary__value">{games || DASH}</span>
       </div>
       <div className="summary__cell">
         <span className="summary__label">Record</span>
         <span className="summary__value">
-          {games > 0 ? `${wins}W–${games - wins}L` : "—"}
+          {games > 0 ? `${wins}W–${losses}L` : DASH}
         </span>
       </div>
       <div className="summary__cell">
         <span className="summary__label">Avg K/D</span>
-        <span className="summary__value">{games > 0 ? ratio(kd) : "—"}</span>
+        <span className="summary__value">{ratio(kd)}</span>
       </div>
       <div className="summary__cell">
         <span className="summary__label">Avg HS%</span>
-        <span className="summary__value">{games > 0 ? percent(hs) : "—"}</span>
+        <span className="summary__value">{percent(hs)}</span>
       </div>
       <div className="summary__cell">
         <span className="summary__label">RR net</span>
@@ -408,7 +500,7 @@ export const MatchSummary = memo(function MatchSummary({ matches }: SummaryProps
             rr >= 0 ? "summary__value delta-up" : "summary__value delta-down"
           }
         >
-          {games > 0 ? deltaLabel(rr) : "—"}
+          {rrKnown.length > 0 ? deltaLabel(rr) || "0" : DASH}
         </span>
       </div>
     </section>
@@ -443,9 +535,9 @@ export const AgentRoll = memo(function AgentRoll({ matches }: SummaryProps) {
       hs: 0,
     };
     current.games += 1;
-    current.wins += match.won ? 1 : 0;
+    current.wins += match.outcome === "win" ? 1 : 0;
     current.kd += match.kd;
-    current.hs += match.hsPct;
+    current.hs += match.hsPct ?? 0;
     if (!current.icon && match.agentIcon) current.icon = match.agentIcon;
     rows.set(key, current);
   }
@@ -495,13 +587,240 @@ export const AgentRoll = memo(function AgentRoll({ matches }: SummaryProps) {
   );
 });
 
+/* ---------------------------------------------------------- map roll-up */
+
+/**
+ * Derives the map breakdown from rows already in memory, so the matches tab
+ * needs no extra request and no second source of truth.
+ */
+export function rollMaps(matches: MatchRow[]): MapStat[] {
+  const rows = new Map<string, MapStat & { wins: number; played: number }>();
+  for (const match of matches) {
+    const key = match.mapId || match.map || "unknown";
+    const current = rows.get(key) ?? {
+      mapId: match.mapId,
+      name: match.map || "",
+      splash: match.mapSplash,
+      matches: 0,
+      winRate: null,
+      wins: 0,
+      played: 0,
+    };
+    current.matches += 1;
+    if (match.outcome !== "none") {
+      current.played += 1;
+      current.wins += match.outcome === "win" ? 1 : 0;
+    }
+    if (!current.splash && match.mapSplash) current.splash = match.mapSplash;
+    if (!current.name && match.map) current.name = match.map;
+    rows.set(key, current);
+  }
+  return [...rows.values()]
+    .map(({ wins, played, ...row }) => ({
+      ...row,
+      winRate: played > 0 ? (wins / played) * 100 : null,
+    }))
+    .sort((a, b) => b.matches - a.matches || a.name.localeCompare(b.name));
+}
+
+/* ------------------------------------------------------------ live match */
+
+interface LiveProps {
+  players: PlayerView[];
+  mode: ModeInfo;
+  onSelect: (puuid: string) => void;
+  /** True while stats are still arriving. */
+  fetching: number;
+  /** True while a lobby exists but the payload has not landed yet. */
+  inGame: boolean;
+}
+
+/**
+ * Current match: the same ten players the overlay shows, but clickable.
+ *
+ * The overlay stays click-through by design, so this page is the way into a
+ * player's profile during a game. Party markers come from `partyId` (only the
+ * core-game payload exposes it).
+ */
+export const LiveRoster = memo(function LiveRoster({
+  players,
+  mode,
+  onSelect,
+  fetching,
+  inGame,
+}: LiveProps) {
+  const teamBased = mode.teamBased;
+  const allies = teamBased ? players.filter((player) => player.ally) : players;
+  const enemies = teamBased ? players.filter((player) => !player.ally) : [];
+
+  if (players.length === 0) {
+    return inGame ? (
+      <EmptyState
+        title="Waiting for the lobby"
+        detail="VALORANT has not handed over the players yet. This fills in on the next poll."
+      />
+    ) : (
+      <EmptyState
+        title="No match right now"
+        detail="Start a game and the ten players appear here during agent select."
+      />
+    );
+  }
+
+  return (
+    <div className="live">
+      <div className="live__head">
+        <h2 className="card-title">{mode.name}</h2>
+        <span className="card-hint">
+          {players.length} players
+          {fetching > 0 ? ` · loading ${fetching}` : ""}
+        </span>
+      </div>
+      <ul className="live__rows">
+        {allies.map((player) => (
+          <LiveRow
+            key={player.puuid}
+            player={player}
+            ranked={mode.ranked}
+            onSelect={onSelect}
+          />
+        ))}
+      </ul>
+      {teamBased ? (
+        <>
+          <div className="live__split">
+            <span>Opponents</span>
+          </div>
+          <ul className="live__rows">
+            {enemies.map((player) => (
+              <LiveRow
+                key={player.puuid}
+                player={player}
+                ranked={mode.ranked}
+                onSelect={onSelect}
+              />
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </div>
+  );
+});
+
+interface LiveRowProps {
+  player: PlayerView;
+  ranked: boolean;
+  onSelect: (puuid: string) => void;
+}
+
+const LiveRow = memo(function LiveRow({ player, ranked, onSelect }: LiveRowProps) {
+  const name = player.name || (player.incognito ? player.agent : "") || "Unknown";
+  return (
+    <li>
+      <button
+        className={`live__row${player.isSelf ? " live__row--self" : ""}`}
+        onClick={() => onSelect(player.puuid)}
+        title={`Open ${name}'s profile`}
+      >
+        <AgentIcon icon={player.agentIcon} name={player.agent || "?"} size={24} />
+        <span className="live__name">
+          {name}
+          {player.tag ? <span className="live__tag">#{player.tag}</span> : null}
+          {player.partyId && !player.isSelf ? (
+            <span className="party" title="Partied with someone in this lobby">
+              PARTY
+            </span>
+          ) : null}
+          {player.isSelf ? <span className="party party--self">YOU</span> : null}
+        </span>
+        <span className="live__agent">{player.agent || DASH}</span>
+        {ranked ? (
+          <span className="live__rank">
+            <RankBadge
+              tier={player.rankTier}
+              icon={player.rankIcon}
+              color={player.rankColor}
+              name={player.rankName}
+              size={18}
+            />
+            <span className="live__rr">
+              {player.rr === null ? DASH : `${player.rr} RR`}
+            </span>
+          </span>
+        ) : (
+          // Keeps the grid columns aligned in modes without a ladder.
+          <span />
+        )}
+        <span className="num">{ratio(player.kd)}</span>
+        <span className="num">{percent(player.winRate)}</span>
+        <span className="num">{percent(player.hsPct)}</span>
+      </button>
+    </li>
+  );
+});
+
+/* ------------------------------------------------------------ map roll-up */
+
+interface MapRollProps {
+  maps: { mapId: string; name: string; splash: string; matches: number; winRate: number | null }[];
+}
+
+/** Recent maps: splash thumb, games and win rate. */
+export const MapRoll = memo(function MapRoll({ maps }: MapRollProps) {
+  if (maps.length === 0) {
+    return (
+      <section className="card map-roll">
+        <h2 className="card-title">Maps</h2>
+        <EmptyState
+          title="No maps yet"
+          detail="Maps load with your recent matches."
+        />
+      </section>
+    );
+  }
+  return (
+    <section className="card map-roll">
+      <h2 className="card-title">Maps</h2>
+      <ul className="map-roll__list">
+        {maps.slice(0, 6).map((map) => (
+          <li key={map.mapId || map.name} className="map-roll__row">
+            {map.splash ? (
+              <img
+                className="map-roll__splash"
+                src={map.splash}
+                alt=""
+                width={54}
+                height={30}
+                loading="lazy"
+                decoding="async"
+                onError={(event) => {
+                  event.currentTarget.style.visibility = "hidden";
+                }}
+              />
+            ) : (
+              <span className="map-roll__splash map-roll__splash--empty" />
+            )}
+            <span className="map-roll__name">{map.name}</span>
+            <span className="num">{map.matches}</span>
+            <span className="num">{percent(map.winRate)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+});
+
 /* --------------------------------------------------------------- states */
+
 interface EmptyStateProps {
   title: string;
   detail: string;
 }
 
-export const EmptyState = memo(function EmptyState({ title, detail }: EmptyStateProps) {
+export const EmptyState = memo(function EmptyState({
+  title,
+  detail,
+}: EmptyStateProps) {
   return (
     <div className="empty-state">
       <span className="empty-state__mark" aria-hidden="true" />
@@ -529,5 +848,14 @@ export const StatusBanner = memo(function StatusBanner({
       <span className="banner__title">{title}</span>
       <span className="banner__detail">{detail}</span>
     </div>
+  );
+});
+
+/** Small date + mode stamp shared by history rows. */
+export const MatchStamp = memo(function MatchStamp({ match }: { match: MatchRow }) {
+  return (
+    <span className="stamp">
+      {matchDate(match.startedAt)} · {match.mode || match.queue}
+    </span>
   );
 });

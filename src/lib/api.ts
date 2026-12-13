@@ -2,7 +2,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   Diagnostics,
+  DirectoryEntry,
+  GameData,
   Meta,
+  PlayerProfile,
   Profile,
   Settings,
   Snapshot,
@@ -20,6 +23,15 @@ export const flushCache = () => invoke<void>("flush_cache");
 export const hideOverlay = () => invoke<void>("hide_overlay");
 /** Persists where the user dragged the panel (Rust reads the window position). */
 export const saveOverlayPosition = () => invoke<void>("save_overlay_position");
+
+/** Static agent/map/tier lookup, fetched once by Rust and cached on disk. */
+export const getGameData = () => invoke<GameData>("get_game_data");
+/** One player's full page, built from the same read-only endpoints. */
+export const getPlayerProfile = (puuid: string) =>
+  invoke<PlayerProfile>("get_player_profile", { puuid });
+/** Local directory search by Riot ID (name or `name#tag`). */
+export const searchPlayers = (query: string) =>
+  invoke<DirectoryEntry[]>("search_players", { query });
 
 /** Event names emitted by the Rust side. */
 export const SNAPSHOT_EVENT = "valoradar://snapshot";

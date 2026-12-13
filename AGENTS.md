@@ -132,8 +132,13 @@ alternative.
 
 
 * Rust modules are single-purpose: `lockfile`, `auth`, `state`, `roster`,
-  `stats`, `cache`, `assets`, `profile`, `settings`, `shared`, `hotkey`, `mock`,
-  `commands`, `endpoints`, `http`, `wire`, `error`, `util`.
+  `stats`, `cache`, `assets`, `gamedata`, `modes`, `players`, `profile`,
+  `settings`, `shared`, `hotkey`, `mock`, `commands`, `endpoints`, `http`,
+  `wire`, `error`, `util`.
+* Agent, map and tier ids resolve **only** through `gamedata`; a queue id
+  resolves **only** through `modes`. Never add a second lookup table, never
+  render `unknown`/`0` while a mapping or a value is missing: the UI contract is
+  a muted dash (`None` in Rust, `null` over IPC, `–` on screen).
 * Prefer `&str`/`&Value` in parsers and return owned view structs; parsers are
   pure functions so they can be unit-tested with JSON fixtures inline.
 * Every new parser needs a test with a realistic fixture plus at least one

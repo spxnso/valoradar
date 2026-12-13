@@ -1,6 +1,32 @@
-/** Types mirroring the Rust snapshot/profile payloads (serde camelCase). */
+/**
+ * Types mirroring the Rust payloads (serde camelCase).
+ *
+ * Every statistic that Riot can fail to report is `number | null` on purpose:
+ * a missing value renders as a muted dash, never as `0`.
+ */
 
 export type Phase = "offline" | "menu" | "agent_select" | "in_match";
+
+/** One numeric column after the player name, decided by the mode registry. */
+export type StatColumn =
+  | "rr"
+  | "level"
+  | "kd"
+  | "winRate"
+  | "hs"
+  | "kills"
+  | "placement";
+
+/** Resolved game mode: label, ranking and which columns apply. */
+export interface ModeInfo {
+  queue: string;
+  name: string;
+  ranked: boolean;
+  teamBased: boolean;
+  columns: StatColumn[];
+  /** False for a queue id the Rust registry does not know yet. */
+  known: boolean;
+}
 
 export interface PlayerView {
   puuid: string;
@@ -8,23 +34,25 @@ export interface PlayerView {
   tag: string;
   incognito: boolean;
   ally: boolean;
+  agentId: string;
   agent: string;
   agentIcon: string;
-  level: number;
+  level: number | null;
   rankTier: number;
   rankName: string;
   rankIcon: string;
   rankColor: string;
   peakName: string;
-  rr: number;
-  rrDelta: number;
-  kd: number;
-  winRate: number;
-  hsPct: number;
+  rr: number | null;
+  rrDelta: number | null;
+  kd: number | null;
+  winRate: number | null;
+  hsPct: number | null;
   kills: number;
   deaths: number;
   assists: number;
   matches: number;
+  partyId: string;
   known: boolean;
   isSelf: boolean;
 }
@@ -39,6 +67,7 @@ export interface Snapshot {
   selfName: string;
   roster: PlayerView[];
   fetching: number;
+  gameMode: ModeInfo;
   updatedAt: number;
 }
 
@@ -48,23 +77,31 @@ export interface RrPoint {
   rr: number;
   delta: number;
   at: number;
+  queue: string;
 }
+
+/** `win` / `loss` / `none` for modes without a winner. */
+export type Outcome = "win" | "loss" | "none";
 
 export interface MatchRow {
   matchId: string;
+  mapId: string;
   map: string;
+  mapSplash: string;
   queue: string;
+  mode: string;
+  agentId: string;
   agent: string;
   agentIcon: string;
-  won: boolean;
+  outcome: Outcome;
   kills: number;
   deaths: number;
   assists: number;
   kd: number;
-  hsPct: number;
+  hsPct: number | null;
   score: string;
   startedAt: number;
-  rrDelta: number;
+  rrDelta: number | null;
   rankTier: number;
 }
 
@@ -72,23 +109,106 @@ export interface Profile {
   puuid: string;
   name: string;
   tag: string;
-  level: number;
+  level: number | null;
   rankName: string;
   rankIcon: string;
   rankColor: string;
   rankTier: number;
-  rr: number;
-  rrDelta: number;
+  rr: number | null;
+  rrDelta: number | null;
   peakName: string;
   wins: number;
-  kd: number;
-  winRate: number;
-  hsPct: number;
+  kd: number | null;
+  winRate: number | null;
+  hsPct: number | null;
   rrHistory: RrPoint[];
   matches: MatchRow[];
   updatedAt: number;
   refreshing: boolean;
   error: string;
+}
+
+export interface AgentStat {
+  agentId: string;
+  name: string;
+  icon: string;
+  matches: number;
+  kd: number | null;
+  winRate: number | null;
+  hsPct: number | null;
+}
+
+export interface MapStat {
+  mapId: string;
+  name: string;
+  splash: string;
+  matches: number;
+  winRate: number | null;
+}
+
+/** Another player's page: same shape as the own profile plus roll-ups. */
+export interface PlayerProfile {
+  puuid: string;
+  name: string;
+  tag: string;
+  level: number | null;
+  rankTier: number;
+  rankName: string;
+  rankIcon: string;
+  rankColor: string;
+  peakName: string;
+  rr: number | null;
+  rrDelta: number | null;
+  wins: number;
+  kd: number | null;
+  winRate: number | null;
+  hsPct: number | null;
+  sample: number;
+  rrHistory: RrPoint[];
+  recentMatches: MatchRow[];
+  agents: AgentStat[];
+  maps: MapStat[];
+  updatedAt: number;
+  isSelf: boolean;
+}
+
+/** One row of the Riot ID search. */
+export interface DirectoryEntry {
+  puuid: string;
+  name: string;
+  tag: string;
+  rankTier: number;
+  seenAt: number;
+  isSelf: boolean;
+}
+
+export interface Tier {
+  tier: number;
+  name: string;
+  icon: string;
+  color: string;
+}
+
+export interface AgentRef {
+  uuid: string;
+  name: string;
+  icon: string;
+}
+
+export interface MapRef {
+  name: string;
+  splash: string;
+}
+
+/**
+ * Static lookup handed over once at startup. Keys combine every alias Riot
+ * uses (uuid, blueprint path, display name), so resolution is one map read.
+ */
+export interface GameData {
+  agents: Record<string, AgentRef>;
+  maps: Record<string, MapRef>;
+  tiers: Tier[];
+  modes: ModeInfo[];
 }
 
 export interface Settings {
@@ -118,9 +238,7 @@ export interface Diagnostics {
   note: string;
   pollMs: number;
   uptimeSecs: number;
-  /** Scoreboard key the overlay is bound to. */
   hotkey: string;
-  /** True while the panel is on screen. */
   overlayVisible: boolean;
   assetErrors: string[];
 }

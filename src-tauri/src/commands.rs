@@ -7,6 +7,8 @@ use tauri::{Manager, State};
 
 use crate::endpoints;
 use crate::error::Error;
+use crate::gamedata::GameData;
+use crate::players::{DirectoryEntry, PlayerProfile};
 use crate::profile;
 use crate::settings::Settings;
 use crate::shared::{read, write, Diagnostics, Meta, Profile, RegionOption, Shared, Snapshot};
@@ -47,6 +49,33 @@ pub async fn refresh_profile(state: State<'_, AppState>) -> Result<Profile, Stri
         Ok(()) => Ok(shared.profile()),
         Err(err) => Err(err.kind().to_string()),
     }
+}
+
+/// Static lookup tables: agents, maps, tiers and the mode registry.
+///
+/// Sent once per webview and cached there, so no component has to render
+/// `unknown` for an id the CDN already knows.
+#[tauri::command]
+pub async fn get_game_data(state: State<'_, AppState>) -> Result<GameData, String> {
+    Ok(crate::gamedata::game_data(&state.0.assets()))
+}
+
+/// Another player's profile page.
+#[tauri::command]
+pub async fn get_player_profile(
+    puuid: String,
+    state: State<'_, AppState>,
+) -> Result<PlayerProfile, String> {
+    crate::players::fetch(&state.shared(), &puuid).await
+}
+
+/// Riot ID search over the players Valoradar has seen.
+#[tauri::command]
+pub async fn search_players(
+    query: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<DirectoryEntry>, String> {
+    Ok(crate::players::search(&state.shared(), &query, 12))
 }
 
 /// Current settings.

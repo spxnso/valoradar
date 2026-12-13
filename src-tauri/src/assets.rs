@@ -49,6 +49,21 @@ pub struct Tier {
     pub color: String,
 }
 
+/// One map, resolved by uuid, blueprint path or name.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MapAsset {
+    /// Map uuid.
+    pub uuid: String,
+    /// Display name, e.g. `Jam`.
+    pub name: String,
+    /// Splash image URL.
+    pub splash: String,
+    /// Normalised lookup key: the map's blueprint tail, lowercased
+    /// (`/Game/Maps/Jam/Jam` -> `jam`). This is what `matchInfo.mapId` carries.
+    pub key: String,
+}
+
 /// Everything static the UI needs.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -61,8 +76,8 @@ pub struct Assets {
     pub agents: BTreeMap<String, Agent>,
     /// Tier ladder.
     pub tiers: Vec<Tier>,
-    /// Map names by uuid.
-    pub maps: BTreeMap<String, String>,
+    /// Maps by uuid.
+    pub maps: BTreeMap<String, MapAsset>,
 }
 
 impl Assets {
@@ -76,16 +91,9 @@ impl Assets {
         self.is_populated() && now - self.fetched_at < ASSET_TTL_SECS
     }
 
-    /// Agent for a uuid, or a stable placeholder so the UI never breaks.
-    pub fn agent(&self, uuid: &str) -> Agent {
-        if uuid.is_empty() {
-            return Agent::default();
-        }
-        self.agents.get(uuid).cloned().unwrap_or(Agent {
-            uuid: uuid.to_string(),
-            name: String::new(),
-            icon: String::new(),
-        })
+    /// Agent for a uuid, blueprint path or name (see [`crate::gamedata`]).
+    pub fn agent(&self, raw: &str) -> Agent {
+        crate::gamedata::agent(self, raw)
     }
 
     /// Tier view with fallback naming when the ladder is missing.
@@ -101,9 +109,14 @@ impl Assets {
         }
     }
 
-    /// Map display name for a uuid.
-    pub fn map(&self, uuid: &str) -> String {
-        self.maps.get(uuid).cloned().unwrap_or_default()
+    /// Map display name for a uuid, blueprint path or name; empty when unknown.
+    pub fn map(&self, raw: &str) -> String {
+        crate::gamedata::map_name(self, raw)
+    }
+
+    /// Full map record (name + splash), when the id resolves.
+    pub fn map_asset(&self, raw: &str) -> Option<&MapAsset> {
+        crate::gamedata::map(self, raw)
     }
 }
 
@@ -243,7 +256,10 @@ pub fn parse_tiers(value: &Value) -> Vec<Tier> {
 }
 
 /// Parses `/v1/maps`.
-pub fn parse_maps(value: &Value) -> BTreeMap<String, String> {
+///
+/// `mapUrl` (`/Game/Maps/Jam/Jam`) is kept as a normalised key because every
+/// 2026 match payload reports `mapId` in that form, not as a uuid.
+pub fn parse_maps(value: &Value) -> BTreeMap<String, MapAsset> {
     let mut maps = BTreeMap::new();
     let Some(list) = value.get("data").and_then(Value::as_array) else {
         return maps;
@@ -252,9 +268,24 @@ pub fn parse_maps(value: &Value) -> BTreeMap<String, String> {
         let Some(uuid) = json_str(entry, "uuid") else {
             continue;
         };
-        if let Some(name) = json_str(entry, "displayName") {
-            maps.insert(uuid, name);
-        }
+        let Some(name) = json_str(entry, "displayName").filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        let map_url = json_str(entry, "mapUrl").unwrap_or_default();
+        let splash = json_str(entry, "splash")
+            .or_else(|| json_str(entry, "listViewIcon"))
+            .unwrap_or_default()
+            .replace("http://", "https://");
+        let key = crate::gamedata::key(&map_url);
+        maps.insert(
+            uuid.clone(),
+            MapAsset {
+                uuid,
+                name,
+                splash,
+                key,
+            },
+        );
     }
     maps
 }

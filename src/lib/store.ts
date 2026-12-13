@@ -14,9 +14,20 @@
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { getProfile, getSnapshot, PROFILE_EVENT, SNAPSHOT_EVENT } from "./api";
-import type { PlayerView, Profile, Snapshot } from "./types";
+import { loadGameData } from "./gamedata";
+import type { ModeInfo, PlayerView, Profile, Snapshot } from "./types";
 
 type Listener = () => void;
+
+/** Competitive defaults, matching the Rust registry's `Default`. */
+export const DEFAULT_MODE: ModeInfo = {
+  queue: "competitive",
+  name: "Competitive",
+  ranked: true,
+  teamBased: true,
+  columns: ["rr", "kd", "winRate", "hs"],
+  known: true,
+};
 
 export const EMPTY_SNAPSHOT: Snapshot = {
   revision: 0,
@@ -28,6 +39,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   selfName: "",
   roster: [],
   fetching: 0,
+  gameMode: DEFAULT_MODE,
   updatedAt: 0,
 };
 
@@ -35,18 +47,18 @@ export const EMPTY_PROFILE: Profile = {
   puuid: "",
   name: "",
   tag: "",
-  level: 0,
+  level: null,
   rankName: "",
   rankIcon: "",
   rankColor: "#6b7280",
   rankTier: 0,
-  rr: 0,
-  rrDelta: 0,
+  rr: null,
+  rrDelta: null,
   peakName: "",
   wins: 0,
-  kd: 0,
-  winRate: 0,
-  hsPct: 0,
+  kd: null,
+  winRate: null,
+  hsPct: null,
   rrHistory: [],
   matches: [],
   updatedAt: 0,
@@ -110,6 +122,7 @@ const PLAYER_KEYS: (keyof PlayerView)[] = [
   "name",
   "tag",
   "ally",
+  "agentId",
   "agent",
   "agentIcon",
   "level",
@@ -127,6 +140,7 @@ const PLAYER_KEYS: (keyof PlayerView)[] = [
   "deaths",
   "assists",
   "matches",
+  "partyId",
   "known",
   "isSelf",
 ];
@@ -189,6 +203,10 @@ export async function initStores(): Promise<void> {
   await listen<Profile>(PROFILE_EVENT, (event) => {
     profileStore.set(event.payload);
   });
+
+  // The static lookup is a one-shot read; it never blocks the first paint and
+  // only re-renders the screens that resolve raw ids (agent/map names).
+  void loadGameData();
 
   const [snapshot, profile] = await Promise.all([getSnapshot(), getProfile()]);
   snapshotStore.set(reconcile(snapshotStore.get(), snapshot));

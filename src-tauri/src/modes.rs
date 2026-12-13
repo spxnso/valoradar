@@ -1,0 +1,529 @@
+//! Game-mode registry: what a queue is called and which stats make sense in it.
+//!
+//! Riot identifies a mode three ways, and all three show up in practice:
+//! * `queueID` — `competitive`, `deathmatch`, `abilitydraftarena`, …
+//! * `gameMode` — a blueprint path such as
+//!   `/Game/GameModes/Bomb/BombGameMode.BombGameMode_C`.
+//! * `isRanked` — whether an RR ladder applies.
+//!
+//! The registry is data-driven on purpose: a new queue id must never break the
+//! overlay, it only falls back to the generic column set (K/D · WR · HS) and is
+//! reported once through [`ModeInfo::known`] so the engine can log it.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::util::json_bool;
+
+/// One numeric column after the player name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StatColumn {
+    /// Ranked rating (ranked queues only).
+    Rr,
+    /// Account level: the stand-in for RR where no ladder exists.
+    Level,
+    /// Kills per death over the recent games.
+    Kd,
+    /// Win rate over the recent games.
+    WinRate,
+    /// Headshot share.
+    Hs,
+    /// Raw kills: the score a deathmatch-style mode actually ranks on.
+    Kills,
+    /// Placement in a battle-royale style payload, when the mode reports one.
+    Placement,
+}
+
+/// Everything the UI needs to know about a mode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModeInfo {
+    /// Canonical queue id (`competitive`, `deathmatch`, …) or Riot's raw value.
+    pub queue: String,
+    /// Display name.
+    pub name: String,
+    /// True when RR applies.
+    pub ranked: bool,
+    /// True when players are split into two teams.
+    pub team_based: bool,
+    /// Columns to render, in order.
+    pub columns: Vec<StatColumn>,
+    /// False when the queue id was not in the registry (the engine logs it).
+    pub known: bool,
+}
+
+impl Default for ModeInfo {
+    /// What the overlay renders before the first payload arrives.
+    fn default() -> Self {
+        registry_spec("competitive")
+            .map(|spec| spec.view("competitive"))
+            .unwrap_or_else(|| generic("competitive"))
+    }
+}
+
+impl ModeInfo {
+    /// True when a rank badge is meaningful in this mode.
+    pub fn shows_rank(&self) -> bool {
+        self.ranked
+    }
+
+    /// True when the mode reports kills as its own score.
+    pub fn scores_kills(&self) -> bool {
+        self.columns.contains(&StatColumn::Kills)
+    }
+}
+
+/// The column sets, in one place so a mode cannot drift from its declaration.
+const RANKED: &[StatColumn] = &[
+    StatColumn::Rr,
+    StatColumn::Kd,
+    StatColumn::WinRate,
+    StatColumn::Hs,
+];
+const CASUAL: &[StatColumn] = &[
+    StatColumn::Level,
+    StatColumn::Kd,
+    StatColumn::WinRate,
+    StatColumn::Hs,
+];
+const SCORE_ONLY: &[StatColumn] = &[StatColumn::Kills, StatColumn::Kd, StatColumn::Hs];
+
+/// One registered mode.
+#[derive(Debug, Clone, Copy)]
+pub struct ModeSpec {
+    /// Queue id exactly as Riot spells it in `queueID`.
+    pub queue: &'static str,
+    /// Display name.
+    pub name: &'static str,
+    /// Whether an RR ladder applies.
+    pub ranked: bool,
+    /// Whether the mode is played in two teams.
+    pub team_based: bool,
+    /// Columns shown per row.
+    pub columns: &'static [StatColumn],
+}
+
+impl ModeSpec {
+    /// Builds the serialisable view for this mode.
+    pub fn view(&self, queue: &str) -> ModeInfo {
+        ModeInfo {
+            queue: queue.to_string(),
+            name: self.name.to_string(),
+            ranked: self.ranked,
+            team_based: self.team_based,
+            columns: self.columns.to_vec(),
+            known: true,
+        }
+    }
+}
+
+/// Every mode Valoradar knows about. Ordering is irrelevant; lookups are linear
+/// over ~20 entries and only run when a match starts.
+pub const MODES: &[ModeSpec] = &[
+    ModeSpec {
+        queue: "competitive",
+        name: "Competitive",
+        ranked: true,
+        team_based: true,
+        columns: RANKED,
+    },
+    ModeSpec {
+        queue: "premier",
+        name: "Premier",
+        ranked: true,
+        team_based: true,
+        columns: RANKED,
+    },
+    ModeSpec {
+        queue: "unrated",
+        name: "Unrated",
+        ranked: false,
+        team_based: true,
+        columns: CASUAL,
+    },
+    ModeSpec {
+        queue: "swiftplay",
+        name: "Swiftplay",
+        ranked: false,
+        team_based: true,
+        columns: CASUAL,
+    },
+    ModeSpec {
+        queue: "spikerush",
+        name: "Spike Rush",
+        ranked: false,
+        team_based: true,
+        columns: CASUAL,
+    },
+    ModeSpec {
+        queue: "escalation",
+        name: "Escalation",
+        ranked: false,
+        team_based: true,
+        columns: CASUAL,
+    },
+    ModeSpec {
+        queue: "oneforall",
+        name: "One for All",
+        ranked: false,
+        team_based: true,
+        columns: CASUAL,
+    },
+    ModeSpec {
+        queue: "retake",
+        name: "Retake",
+        ranked: false,
+        team_based: true,
+        columns: CASUAL,
+    },
+    ModeSpec {
+        queue: "replication",
+        name: "Replication",
+        ranked: false,
+        team_based: true,
+        columns: CASUAL,
+    },
+    ModeSpec {
+        queue: "skirmish2v2",
+        name: "Skirmish 2v2",
+        ranked: false,
+        team_based: true,
+        columns: SCORE_ONLY,
+    },
+    // Deathmatch has no rounds, no teams and no ladder: kills are the score.
+    ModeSpec {
+        queue: "deathmatch",
+        name: "Deathmatch",
+        ranked: false,
+        team_based: false,
+        columns: SCORE_ONLY,
+    },
+    // Riot's queue id for Team Deathmatch is `hurm`; both spellings are accepted.
+    ModeSpec {
+        queue: "hurm",
+        name: "Team Deathmatch",
+        ranked: false,
+        team_based: true,
+        columns: SCORE_ONLY,
+    },
+    ModeSpec {
+        queue: "teamdeathmatch",
+        name: "Team Deathmatch",
+        ranked: false,
+        team_based: true,
+        columns: SCORE_ONLY,
+    },
+    // Gauntlet-style modes report kills and placements in the match payload;
+    // whatever is missing is dropped by the row renderer (never rendered as 0).
+    ModeSpec {
+        queue: "gauntlet",
+        name: "Gauntlet",
+        ranked: false,
+        team_based: false,
+        columns: SCORE_ONLY,
+    },
+    ModeSpec {
+        // Arena payloads carry up to eight `Team_N` labels, so the roster is
+        // rendered as one list instead of the two-column allies/enemies split.
+        queue: "abilitydraftarena",
+        name: "Ability Draft Arena",
+        ranked: false,
+        team_based: false,
+        columns: SCORE_ONLY,
+    },
+    ModeSpec {
+        queue: "snowballfight",
+        name: "Snowball Fight",
+        ranked: false,
+        team_based: true,
+        columns: CASUAL,
+    },
+    ModeSpec {
+        queue: "custom",
+        name: "Custom",
+        ranked: false,
+        team_based: true,
+        columns: CASUAL,
+    },
+];
+
+/// Looks up a queue id, case-insensitively.
+pub fn registry_spec(queue: &str) -> Option<&'static ModeSpec> {
+    let queue = queue.trim();
+    if queue.is_empty() {
+        return None;
+    }
+    MODES
+        .iter()
+        .find(|spec| spec.queue.eq_ignore_ascii_case(queue))
+}
+
+/// Falls back to the documented generic set for an unregistered queue.
+fn generic(queue: &str) -> ModeInfo {
+    ModeInfo {
+        queue: queue.to_string(),
+        name: prettify(queue),
+        ranked: false,
+        team_based: false,
+        columns: CASUAL.to_vec(),
+        known: false,
+    }
+}
+
+/// Turns a raw queue id into something readable: `future_mode_9000` -> `Future Mode 9000`.
+fn prettify(queue: &str) -> String {
+    if queue.is_empty() {
+        return "Unknown mode".to_string();
+    }
+    let mut out = String::with_capacity(queue.len() + 2);
+    let mut capital = true;
+    for ch in queue.chars() {
+        if ch == '_' || ch == '-' || ch == ' ' {
+            if !out.ends_with(' ') {
+                out.push(' ');
+            }
+            capital = true;
+            continue;
+        }
+        if ch.is_uppercase() && !out.is_empty() && !out.ends_with(' ') {
+            out.push(' ');
+        }
+        if capital {
+            out.extend(ch.to_uppercase());
+            capital = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Maps a `gameMode` blueprint path to a queue id.
+///
+/// `/Game/GameModes/Bomb/BombGameMode.BombGameMode_C` -> `competitive` is *not*
+/// derivable, so this only handles the modes whose blueprint names the queue
+/// unambiguously (deathmatch, range, …). Everything else keeps its `queueID`.
+fn queue_from_game_mode(raw: &str) -> Option<&'static str> {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("deathmatch") && lower.contains("team") {
+        Some("hurm")
+    } else if lower.contains("deathmatch") {
+        Some("deathmatch")
+    } else if lower.contains("gauntlet") {
+        Some("gauntlet")
+    } else if lower.contains("abilitydraft") {
+        Some("abilitydraftarena")
+    } else if lower.contains("swiftplay") {
+        Some("swiftplay")
+    } else if lower.contains("spikerush") {
+        Some("spikerush")
+    } else if lower.contains("escalation") {
+        Some("escalation")
+    } else if lower.contains("oneforall") {
+        Some("oneforall")
+    } else if lower.contains("bomb") || lower.contains("bombgamemode") {
+        Some("unrated")
+    } else {
+        None
+    }
+}
+
+/// Reads the queue id out of a pregame, core-game or match-details payload.
+pub fn queue_of(value: &Value) -> String {
+    let candidates = [
+        &["matchInfo", "queueID"][..],
+        &["QueueID"][..],
+        &["queueID"][..],
+        &["queueId"][..],
+        &["MatchInfo", "QueueID"][..],
+    ];
+    for path in candidates {
+        if let Some(queue) = super::util::json_path(value, path)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|queue| !queue.is_empty())
+        {
+            return queue.to_string();
+        }
+    }
+    String::new()
+}
+
+/// Reads the `gameMode` blueprint path, if the payload has one.
+pub fn game_mode_of(value: &Value) -> String {
+    let candidates = [
+        &["matchInfo", "gameMode"][..],
+        &["GameMode"][..],
+        &["gameMode"][..],
+    ];
+    for path in candidates {
+        if let Some(mode) = super::util::json_path(value, path)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|mode| !mode.is_empty())
+        {
+            return mode.to_string();
+        }
+    }
+    String::new()
+}
+
+/// True when the payload marks the match as ranked.
+pub fn is_ranked(value: &Value) -> bool {
+    super::util::json_path(value, &["matchInfo", "isRanked"])
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| json_bool(value, "IsRanked"))
+}
+
+/// Resolves the mode of a lobby or match payload.
+///
+/// Order: explicit `queueID` -> `gameMode` blueprint -> the ranked flag. A queue
+/// the registry does not know still gets a name and the generic columns; the
+/// caller reports `known == false` once instead of logging per poll.
+pub fn detect(value: &Value) -> ModeInfo {
+    let queue = queue_of(value);
+    let blueprint = game_mode_of(value);
+    if let Some(spec) = registry_spec(&queue) {
+        let mut view = spec.view(&queue);
+        // A ranked payload in an unranked queue (rare: customs) keeps RR hidden,
+        // but the reverse (a ranked match in a queue we think is casual) is a
+        // registry gap, so trust the payload there.
+        if is_ranked(value) && !view.ranked {
+            view.ranked = true;
+            view.columns = RANKED.to_vec();
+        }
+        return view;
+    }
+    if let Some(queue) = queue_from_game_mode(&blueprint) {
+        if let Some(spec) = registry_spec(queue) {
+            let mut view = spec.view(queue);
+            if is_ranked(value) && !view.ranked {
+                view.ranked = true;
+                view.columns = RANKED.to_vec();
+            }
+            return view;
+        }
+    }
+    let mut view = generic(&queue);
+    if is_ranked(value) {
+        view.ranked = true;
+        view.columns = RANKED.to_vec();
+        view.known = registry_spec("competitive").is_some();
+    }
+    view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn competitive_uses_the_ranked_columns_in_order() {
+        let info = detect(&json!({"matchInfo": {"queueID": "competitive", "isRanked": true}}));
+        assert_eq!(info.queue, "competitive");
+        assert_eq!(info.name, "Competitive");
+        assert!(info.ranked && info.team_based && info.known);
+        assert_eq!(
+            info.columns,
+            vec![
+                StatColumn::Rr,
+                StatColumn::Kd,
+                StatColumn::WinRate,
+                StatColumn::Hs
+            ]
+        );
+        assert!(!info.scores_kills());
+    }
+
+    #[test]
+    fn unrated_swaps_rr_for_the_account_level() {
+        for queue in ["unrated", "swiftplay", "spikerush"] {
+            let info = detect(&json!({"QueueID": queue}));
+            assert!(!info.ranked, "{queue} has no ladder");
+            assert!(!info.columns.contains(&StatColumn::Rr));
+            assert!(info.columns.contains(&StatColumn::Level));
+            assert!(info.columns.contains(&StatColumn::Hs));
+            assert!(info.known);
+        }
+    }
+
+    #[test]
+    fn deathmatch_drops_rr_and_the_team_split() {
+        let info = detect(&json!({"matchInfo": {"queueID": "deathmatch", "isRanked": false}}));
+        assert!(!info.ranked && !info.team_based);
+        assert_eq!(
+            info.columns,
+            vec![StatColumn::Kills, StatColumn::Kd, StatColumn::Hs]
+        );
+        assert!(info.scores_kills());
+        assert!(info.known);
+    }
+
+    #[test]
+    fn team_deathmatch_answers_to_both_spellings() {
+        for queue in ["hurm", "teamdeathmatch"] {
+            let info = detect(&json!({"matchInfo": {"queueID": queue}}));
+            assert_eq!(info.name, "Team Deathmatch");
+            assert!(info.team_based);
+            assert!(matches!(
+                info.columns.as_slice(),
+                [StatColumn::Kills, StatColumn::Kd, StatColumn::Hs]
+            ));
+        }
+    }
+
+    #[test]
+    fn new_modes_seen_live_resolve_to_their_own_names() {
+        let draft =
+            detect(&json!({"matchInfo": {"queueID": "abilitydraftarena", "isRanked": false}}));
+        assert_eq!(draft.name, "Ability Draft Arena");
+        assert!(draft.known);
+        let skirmish = detect(&json!({"QueueID": "skirmish2v2"}));
+        assert_eq!(skirmish.name, "Skirmish 2v2");
+        assert!(skirmish.known);
+    }
+
+    #[test]
+    fn an_unknown_queue_falls_back_without_breaking() {
+        let info = detect(&json!({"matchInfo": {"queueID": "future_mode_9000"}}));
+        assert!(
+            !info.known,
+            "unknown queues are reported so the engine logs them"
+        );
+        assert_eq!(info.name, "Future Mode 9000");
+        assert!(info.columns.contains(&StatColumn::Kd));
+        assert!(info.columns.contains(&StatColumn::WinRate));
+        assert!(info.columns.contains(&StatColumn::Hs));
+        assert!(!info.columns.contains(&StatColumn::Rr));
+    }
+
+    #[test]
+    fn game_mode_blueprints_name_the_queue_when_queue_id_is_missing() {
+        let dm = detect(&json!({
+            "matchInfo": {"gameMode": "/Game/GameModes/Deathmatch/DeathmatchGameMode.DeathmatchGameMode_C"}
+        }));
+        assert_eq!(dm.queue, "deathmatch");
+        let bomb = detect(&json!({
+            "gameMode": "/Game/GameModes/Bomb/BombGameMode.BombGameMode_C"
+        }));
+        assert_eq!(bomb.queue, "unrated");
+        assert!(!bomb.ranked);
+    }
+
+    #[test]
+    fn a_ranked_payload_forces_the_rr_column_even_in_a_casual_queue() {
+        let info = detect(&json!({"QueueID": "custom", "IsRanked": true}));
+        assert!(info.ranked);
+        assert_eq!(info.columns.first(), Some(&StatColumn::Rr));
+    }
+
+    #[test]
+    fn empty_payloads_resolve_to_the_generic_set() {
+        let info = detect(&json!({}));
+        assert!(!info.known);
+        assert_eq!(info.name, "Unknown mode");
+        assert_eq!(ModeInfo::default().name, "Competitive");
+    }
+}

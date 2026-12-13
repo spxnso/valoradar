@@ -28,6 +28,11 @@ pub const TEAM_TITLE_HEIGHT: f64 = 20.0;
 pub const SEPARATOR_HEIGHT: f64 = 8.0;
 /// Rows per team: a Valorant lobby always has five per side.
 pub const ROWS_PER_TEAM: f64 = 5.0;
+/// Hard cap on the rows a free-for-all lobby can show (deathmatch seats 12).
+pub const MAX_FREE_FOR_ALL_ROWS: usize = 12;
+/// Row height used for a free-for-all list, 2 px tighter than a team row so a
+/// full twelve-player deathmatch still fits inside the height budget.
+pub const FFA_ROW_HEIGHT: f64 = 28.0;
 /// Margin from the screen edge when the user has not moved the panel.
 pub const SCREEN_EDGE: f64 = 16.0;
 /// Width of the game's kill-feed zone, measured at a 1080p client.
@@ -61,14 +66,26 @@ pub struct Placement {
     pub height: f64,
 }
 
-/// Height the panel wants before any clamping.
+/// Height the panel wants before any clamping, for a two-team lobby.
 pub fn natural_height() -> f64 {
-    PANEL_PAD * 2.0
-        + HEADER_HEIGHT
-        + LABELS_HEIGHT
-        + TEAM_TITLE_HEIGHT * 2.0
-        + ROWS_PER_TEAM * 2.0 * ROW_HEIGHT
-        + SEPARATOR_HEIGHT
+    natural_height_for(true, (ROWS_PER_TEAM * 2.0) as usize)
+}
+
+/// Height the panel wants for a roster.
+///
+/// Team modes always reserve five rows per side so arriving data fills cells in
+/// place. Free-for-all modes (deathmatch, arena) show one list, so they get one
+/// section title and one row per player, at [`FFA_ROW_HEIGHT`].
+pub fn natural_height_for(team_based: bool, players: usize) -> f64 {
+    let chrome = PANEL_PAD * 2.0 + HEADER_HEIGHT + LABELS_HEIGHT;
+    if team_based {
+        return chrome
+            + TEAM_TITLE_HEIGHT * 2.0
+            + ROWS_PER_TEAM * 2.0 * ROW_HEIGHT
+            + SEPARATOR_HEIGHT;
+    }
+    let rows = players.clamp(1, MAX_FREE_FOR_ALL_ROWS) as f64;
+    chrome + TEAM_TITLE_HEIGHT + rows * FFA_ROW_HEIGHT
 }
 
 /// Height of the game's kill-feed zone on a screen this tall.
@@ -100,8 +117,28 @@ pub fn place(
     top_margin: u32,
     right_margin: u32,
 ) -> Placement {
+    place_for(
+        screen_width,
+        screen_height,
+        top_margin,
+        right_margin,
+        true,
+        (ROWS_PER_TEAM * 2.0) as usize,
+    )
+}
+
+/// [`place`] for a specific roster shape.
+pub fn place_for(
+    screen_width: f64,
+    screen_height: f64,
+    top_margin: u32,
+    right_margin: u32,
+    team_based: bool,
+    players: usize,
+) -> Placement {
     let width = PANEL_WIDTH.min(screen_width - SCREEN_EDGE * 2.0).max(160.0);
-    let height = natural_height().min((screen_height * MAX_HEIGHT_RATIO).floor());
+    let height =
+        natural_height_for(team_based, players).min((screen_height * MAX_HEIGHT_RATIO).floor());
     let floor_top = killfeed_reserve(screen_height) + KILLFEED_GAP;
     let ceiling_top = (screen_height - SCREEN_EDGE - height).max(floor_top);
     let y = f64::from(top_margin).clamp(floor_top, ceiling_top);
@@ -149,6 +186,7 @@ mod tests {
         assert_eq!(token_px("panel-pad"), PANEL_PAD);
         assert_eq!(token_px("corner-cut"), CORNER_CUT);
         assert_eq!(token_px("row-height"), ROW_HEIGHT);
+        assert_eq!(token_px("row-height-ffa"), FFA_ROW_HEIGHT);
         assert_eq!(token_px("header-height"), HEADER_HEIGHT);
         assert_eq!(token_px("labels-height"), LABELS_HEIGHT);
         assert_eq!(token_px("team-title-height"), TEAM_TITLE_HEIGHT);
@@ -175,6 +213,27 @@ mod tests {
     fn natural_height_holds_ten_rows() {
         // 2*10 padding + 28 header + 16 labels + 2*20 team titles + 300 rows + 8 separator
         assert_eq!(natural_height(), 412.0);
+    }
+
+    #[test]
+    fn a_full_deathmatch_still_fits_the_height_budget() {
+        let twelve = natural_height_for(false, 12);
+        // 20 padding + 28 header + 16 labels + 20 section + 12*28 rows
+        assert_eq!(twelve, 420.0);
+        // 40 % of 1080 is 432, so a full lobby never clips or grows past it.
+        assert!(twelve <= 1080.0 * MAX_HEIGHT_RATIO);
+        assert!(natural_height_for(false, 8) < twelve);
+        // An absurd roster is capped instead of running off the screen.
+        assert_eq!(natural_height_for(false, 64), twelve);
+    }
+
+    #[test]
+    fn the_free_for_all_panel_never_touches_the_kill_feed() {
+        for height in [720.0, 1080.0, 1440.0] {
+            let p = place_for(1920.0, height, 0, 16, false, 12);
+            assert!(p.y >= killfeed_reserve(height));
+            assert!(p.y + p.height <= height);
+        }
     }
 
     #[test]

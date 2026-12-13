@@ -8,9 +8,9 @@
 //! duplicate events, which keeps the overlay free of re-render storms while the
 //! engine polls every few seconds.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
@@ -91,13 +91,15 @@ pub struct PlayerView {
     pub incognito: bool,
     /// Own team.
     pub ally: bool,
+    /// Agent uuid as Riot sent it (resolved again if assets arrive late).
+    pub agent_id: String,
     /// Agent display name.
     pub agent: String,
     /// Agent portrait URL.
     pub agent_icon: String,
-    /// Account level, 0 when unknown.
-    pub level: i64,
-    /// Tier index.
+    /// Account level, `None` when hidden.
+    pub level: Option<i64>,
+    /// Tier index (0 = unranked).
     pub rank_tier: i64,
     /// Rank name, "" when unknown.
     pub rank_name: String,
@@ -107,24 +109,26 @@ pub struct PlayerView {
     pub rank_color: String,
     /// Highest tier reached.
     pub peak_name: String,
-    /// Ranked rating.
-    pub rr: i64,
-    /// RR of the last game.
-    pub rr_delta: i64,
-    /// K/D of the last five games.
-    pub kd: f64,
-    /// Win rate percentage of the last five games.
-    pub win_rate: f64,
-    /// Headshot percentage.
-    pub hs_pct: f64,
-    /// Kills over the last five games.
+    /// Ranked rating, `None` when the player has no rank this act.
+    pub rr: Option<i64>,
+    /// RR of the last game, `None` when unknown.
+    pub rr_delta: Option<i64>,
+    /// K/D of the recent games, `None` without data.
+    pub kd: Option<f64>,
+    /// Win rate percentage of the recent games, `None` without a win condition.
+    pub win_rate: Option<f64>,
+    /// Headshot percentage, `None` without shot data.
+    pub hs_pct: Option<f64>,
+    /// Kills over the recent games.
     pub kills: u32,
-    /// Deaths over the last five games.
+    /// Deaths over the recent games.
     pub deaths: u32,
-    /// Assists over the last five games.
+    /// Assists over the recent games.
     pub assists: u32,
     /// Number of matches the aggregate covers.
     pub matches: u32,
+    /// Party uuid, "" when Riot does not expose one (pregame).
+    pub party_id: String,
     /// True when the rank block is known (independent of K/D availability).
     pub known: bool,
     /// True for the local player.
@@ -153,6 +157,8 @@ pub struct Snapshot {
     pub roster: Vec<PlayerView>,
     /// Players whose stats are still being fetched.
     pub fetching: u32,
+    /// Game mode of the current lobby: name, ranking and column set.
+    pub game_mode: crate::modes::ModeInfo,
     /// Unix seconds of the last change.
     pub updated_at: i64,
 }
@@ -165,21 +171,29 @@ impl Snapshot {
 }
 
 /// One row of the dashboard match history.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct MatchRow {
     /// Match id.
     pub match_id: String,
+    /// Raw map id, kept so a late asset load can re-resolve the name.
+    pub map_id: String,
     /// Map display name.
     pub map: String,
+    /// Map splash URL.
+    pub map_splash: String,
     /// Queue id.
     pub queue: String,
+    /// Mode display name from the registry.
+    pub mode: String,
+    /// Agent uuid, kept for the same reason as `map_id`.
+    pub agent_id: String,
     /// Agent display name.
     pub agent: String,
     /// Agent portrait URL.
     pub agent_icon: String,
-    /// Won the match.
-    pub won: bool,
+    /// Result: `win`, `loss` or `none` for modes without a winner.
+    pub outcome: String,
     /// Kills.
     pub kills: u32,
     /// Deaths.
@@ -188,14 +202,14 @@ pub struct MatchRow {
     pub assists: u32,
     /// K/D.
     pub kd: f64,
-    /// Headshot percentage.
-    pub hs_pct: f64,
-    /// Round score, e.g. `13-9`.
+    /// Headshot percentage, `None` without shot data.
+    pub hs_pct: Option<f64>,
+    /// Round score, e.g. `13-9`; empty in score modes.
     pub score: String,
     /// Match start, unix seconds.
     pub started_at: i64,
-    /// RR change for this match (0 when unknown).
-    pub rr_delta: i64,
+    /// RR change for this match, `None` when the match was unranked.
+    pub rr_delta: Option<i64>,
     /// Tier after this match (0 when unknown).
     pub rank_tier: i64,
 }
@@ -210,30 +224,30 @@ pub struct Profile {
     pub name: String,
     /// Own tag.
     pub tag: String,
-    /// Account level.
-    pub level: i64,
+    /// Account level, `None` when hidden.
+    pub level: Option<i64>,
     /// Rank name.
     pub rank_name: String,
     /// Rank badge URL.
     pub rank_icon: String,
     /// Rank accent colour.
     pub rank_color: String,
-    /// Tier index.
+    /// Tier index (0 = unranked).
     pub rank_tier: i64,
-    /// Ranked rating.
-    pub rr: i64,
-    /// RR change of the last game.
-    pub rr_delta: i64,
+    /// Ranked rating, `None` when the player has no rank this act.
+    pub rr: Option<i64>,
+    /// RR change of the last game, `None` when unknown.
+    pub rr_delta: Option<i64>,
     /// Peak rank name.
     pub peak_name: String,
     /// Season wins.
     pub wins: i64,
-    /// K/D over the last five games.
-    pub kd: f64,
-    /// Win rate over the last five games.
-    pub win_rate: f64,
-    /// Headshot percentage over the last five games.
-    pub hs_pct: f64,
+    /// K/D over the recent games.
+    pub kd: Option<f64>,
+    /// Win rate over the recent games.
+    pub win_rate: Option<f64>,
+    /// Headshot percentage over the recent games.
+    pub hs_pct: Option<f64>,
     /// RR history, oldest first.
     pub rr_history: Vec<RrPoint>,
     /// Recent matches, newest first.
@@ -296,6 +310,8 @@ pub struct Shared {
     pub snapshot: RwLock<Snapshot>,
     /// Own profile.
     pub profile: RwLock<Profile>,
+    /// Short-lived cache of other players' profile pages, keyed by PUUID.
+    pub player_profiles: RwLock<HashMap<String, crate::players::PlayerProfile>>,
     /// Credentials.
     pub auth: RwLock<AuthState>,
     /// Raw roster of the current phase.
@@ -310,6 +326,8 @@ pub struct Shared {
     pub overlay_shown: AtomicBool,
     /// True while the scoreboard key is held down.
     pub hotkey_down: AtomicBool,
+    /// Row count the overlay geometry was last computed for.
+    pub overlay_rows: AtomicUsize,
     /// 1-based index of the configured scoreboard key in `hotkey::BINDINGS`.
     pub hotkey_target: AtomicU32,
     /// Client version for `X-Riot-ClientVersion`.
@@ -360,6 +378,7 @@ impl Shared {
                 ..Snapshot::default()
             }),
             profile: RwLock::new(Profile::default()),
+            player_profiles: RwLock::new(HashMap::new()),
             auth: RwLock::new(AuthState::default()),
             raw_roster: RwLock::new(Vec::new()),
             generation: AtomicU64::new(0),
@@ -367,6 +386,7 @@ impl Shared {
             overlay_active: AtomicBool::new(false),
             overlay_shown: AtomicBool::new(false),
             hotkey_down: AtomicBool::new(false),
+            overlay_rows: AtomicUsize::new(0),
             hotkey_target: AtomicU32::new(hotkey_target),
             client_version: RwLock::new(client_version),
             asset_errors: RwLock::new(Vec::new()),
@@ -440,6 +460,28 @@ impl Shared {
             eprintln!("valoradar: snapshot emit failed: {err}");
         }
         true
+    }
+
+    /// Re-resolves the profile's agent/map/rank assets in place.
+    ///
+    /// Called when the static data finishes loading after a profile refresh:
+    /// no network, no refetch, just the names that were unknown a second ago.
+    pub fn remap_profile(&self) {
+        let assets = self.assets();
+        let mut current = write(&self.profile);
+        if current.matches.is_empty() && current.rank_icon.is_empty() {
+            return;
+        }
+        let mut next = current.clone();
+        crate::profile::remap(&mut next, &assets);
+        if next == *current {
+            return;
+        }
+        *current = next.clone();
+        drop(current);
+        if let Err(err) = self.app.emit(PROFILE_EVENT, &next) {
+            eprintln!("valoradar: profile emit failed: {err}");
+        }
     }
 
     /// Mutates and emits the profile.
@@ -536,6 +578,15 @@ impl Shared {
             snapshot.roster = views;
             snapshot.fetching = fetching;
         });
+        // A free-for-all lobby grows row by row while the panel is on screen;
+        // re-lay it out only when the row count actually changed, so the
+        // polling loop never resizes a window it did not have to.
+        if self.overlay_active.load(Ordering::SeqCst) && self.overlay_shown.load(Ordering::SeqCst) {
+            let rows = read(&self.snapshot).roster.len();
+            if rows != self.overlay_rows.load(Ordering::Relaxed) {
+                self.place_overlay();
+            }
+        }
     }
 
     /// Applies the overlay's visibility for the current phase and key state.
@@ -562,8 +613,13 @@ impl Shared {
         if !existed {
             self.place_overlay();
         }
+        // `VALORADAR_MOCK_OVERLAY=1` pins the panel open in mock mode so a
+        // screenshot run does not need a real key press. It has no effect on a
+        // live session and never shows the panel outside a game.
+        let pinned = snapshot.mode == "mock"
+            && std::env::var("VALORADAR_MOCK_OVERLAY").is_ok_and(|value| value.trim() == "1");
         let visible = overlay_visible(
-            self.hotkey_down.load(Ordering::SeqCst),
+            self.hotkey_down.load(Ordering::SeqCst) || pinned,
             snapshot.phase,
             settings.overlay_enabled,
             snapshot.roster.len(),
@@ -707,12 +763,17 @@ impl Shared {
         let logical_width = f64::from(screen.width) / scale;
         let logical_height = f64::from(screen.height) / scale;
         let settings = self.settings();
-        let placement = overlay_ui::place(
+        let snapshot = self.snapshot();
+        let placement = overlay_ui::place_for(
             logical_width,
             logical_height,
             settings.overlay_top,
             settings.overlay_right,
+            snapshot.game_mode.team_based,
+            snapshot.roster.len(),
         );
+        self.overlay_rows
+            .store(snapshot.roster.len(), Ordering::Relaxed);
         if let Err(err) =
             window.set_size(tauri::LogicalSize::new(placement.width, placement.height))
         {
@@ -774,12 +835,9 @@ impl Shared {
             },
             uptime_secs: unix_now() - self.started_at,
             hotkey: settings.overlay_hotkey.clone(),
-            overlay_visible: overlay_visible(
-                self.hotkey_down.load(Ordering::SeqCst),
-                snapshot.phase,
-                settings.overlay_enabled,
-                snapshot.roster.len(),
-            ),
+            // The window state is the truth here: a screenshot run pins the
+            // panel open without a key press, and the dashboard should say so.
+            overlay_visible: self.overlay_shown.load(Ordering::SeqCst),
             asset_errors: read(&self.asset_errors).clone(),
         }
     }
@@ -793,16 +851,19 @@ fn build_view(
     self_puuid: &str,
 ) -> PlayerView {
     let agent = assets.agent(&player.agent);
-    let tier = rank.as_ref().map(|info| info.tier).unwrap_or_default();
+    let tier = rank
+        .as_ref()
+        .map(|info| info.tier)
+        .filter(|tier| *tier > 0)
+        .unwrap_or_default();
     let tier_asset = assets.tier(tier);
-    // The MMR payload no longer carries `AccountLevel`; the level in the match
-    // payload does. Keep the roster value unless MMR reports a real one.
+    // MMR no longer reports `AccountLevel`; the match payload does.
     let level = rank
         .as_ref()
         .map(|info| info.level)
         .filter(|level| *level > 0)
-        .unwrap_or(player.level);
-    let known = rank.is_some();
+        .or_else(|| Some(player.level).filter(|level| *level > 0));
+    let known = tier > 0;
     let recent = recent.unwrap_or_default();
     PlayerView {
         puuid: player.puuid.clone(),
@@ -810,6 +871,7 @@ fn build_view(
         tag: player.tag.clone(),
         incognito: player.incognito,
         ally: player.ally,
+        agent_id: player.agent.clone(),
         agent: agent.name,
         agent_icon: agent.icon,
         level,
@@ -829,8 +891,14 @@ fn build_view(
             .as_ref()
             .map(|info| assets.tier(info.peak).name)
             .unwrap_or_default(),
-        rr: rank.as_ref().map_or(0, |info| info.rr),
-        rr_delta: rank.as_ref().map_or(0, |info| info.delta),
+        rr: rank
+            .as_ref()
+            .filter(|info| info.rr_known)
+            .map(|info| info.rr),
+        rr_delta: rank
+            .as_ref()
+            .filter(|info| info.delta_known && info.delta != 0)
+            .map(|info| info.delta),
         kd: recent.kd(),
         win_rate: recent.win_rate(),
         hs_pct: recent.hs_pct(),
@@ -838,6 +906,7 @@ fn build_view(
         deaths: recent.deaths,
         assists: recent.assists,
         matches: recent.matches,
+        party_id: player.party_id.clone(),
         known,
         is_self: !self_puuid.is_empty() && player.puuid == self_puuid,
     }
@@ -922,6 +991,8 @@ mod tests {
             agent: String::new(),
             incognito: false,
             level: 5,
+            party_id: String::new(),
+            team_label: String::new(),
         }
     }
 
@@ -943,8 +1014,8 @@ mod tests {
         assert!(view.is_self);
         assert!(!view.known);
         assert!(view.rank_name.is_empty());
-        assert_eq!(view.level, 5, "falls back to the roster level");
-        assert_eq!(view.kd, 0.0);
+        assert_eq!(view.level, Some(5), "falls back to the roster level");
+        assert_eq!(view.kd, None);
     }
 
     #[test]
@@ -955,13 +1026,16 @@ mod tests {
         let rank = RankInfo {
             tier: 16,
             rr: 42,
+            rr_known: true,
             delta: 0,
+            delta_known: false,
             peak: 16,
             wins: 3,
             level: 0,
+            queue: "competitive".to_string(),
         };
         let view = build_view(&player("p", false), Some(rank), None, &assets, "other");
-        assert_eq!(view.level, 5, "roster level kept when MMR has none");
+        assert_eq!(view.level, Some(5), "roster level kept when MMR has none");
         assert_eq!(view.rank_tier, 16);
     }
 
@@ -971,14 +1045,18 @@ mod tests {
         let rank = RankInfo {
             tier: 16,
             rr: 42,
+            rr_known: true,
             delta: 18,
+            delta_known: true,
             peak: 18,
             wins: 3,
             level: 100,
+            queue: "competitive".to_string(),
         };
         let recent = RecentStats {
             matches: 5,
             wins: 3,
+            losses: 2,
             kills: 80,
             deaths: 60,
             headshots: 40,
@@ -996,10 +1074,12 @@ mod tests {
         assert!(view.known);
         assert_eq!(view.rank_tier, 16);
         assert_eq!(view.rank_name, "Platinum 2");
-        assert_eq!(view.level, 100);
-        assert_eq!(view.kd, 1.3);
-        assert_eq!(view.win_rate, 60.0);
-        assert_eq!(view.hs_pct, 20.0);
+        assert_eq!(view.level, Some(100));
+        assert_eq!(view.kd, Some(1.3));
+        assert_eq!(view.win_rate, Some(60.0));
+        assert_eq!(view.hs_pct, Some(20.0));
+        assert_eq!(view.rr, Some(42));
+        assert_eq!(view.rr_delta, Some(18));
         assert!(!view.is_self);
     }
 
