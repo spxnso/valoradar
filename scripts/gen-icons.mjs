@@ -2,65 +2,92 @@ import { deflateSync } from "node:zlib";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-// Generates the app icon set without external dependencies: a dark rounded
-// square with a red chevron and radar arcs, drawn with 4x supersampling.
+// Draws the app icon set without external dependencies: a chamfered navy panel
+// (the 13.06 client's one cut corner) holding three ascending bars with 45°
+// sheared tops, over an ink rule. Same geometry as the overlay's own frame, so
+// the icon is the product's mark rather than clip art.
 
-const BG_TOP = [15, 25, 35];
-const BG_BOTTOM = [27, 39, 51];
-const RED = [255, 70, 85];
-const CYAN = [86, 214, 214];
+const PANEL = [0x0c, 0x14, 0x20];
+const INK = [0xec, 0xe8, 0xe1];
+const RED = [0xff, 0x46, 0x55];
 
-function mix(a, b, t) {
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const PAD = 20 / 1024; // panel inset from the canvas edge
+const CUT = 128 / 1024; // 45° chamfer on the top-left corner
+const STROKE = 6 / 1024; // hairline rim
+const INK_RIM = 40 / 255;
+
+const BASE_Y = 712 / 1024;
+const SLOPE = 76 / 1024; // shear of each bar's top edge
+const BAR_W = 128 / 1024;
+const GAP = 52 / 1024;
+const BAR_X = 236 / 1024;
+const BAR_H = [232 / 1024, 344 / 1024, 456 / 1024];
+
+const RULE_Y = 756 / 1024;
+const RULE_T = 12 / 1024;
+const RULE_X1 = 236 / 1024;
+const RULE_X2 = 788 / 1024;
+const RULE_ALPHA = 150 / 255;
+
+// The panel is the canvas with its top-left corner cut off at 45°, i.e. every
+// point on or below the diagonal x + y >= 2 * PAD + CUT. `inset` walks the whole
+// outline inwards, diagonal included, so the rim keeps an even width.
+function insidePanel(x, y, inset) {
+  const lo = PAD + inset;
+  const hi = 1 - PAD - inset;
+  if (x < lo || x > hi || y < lo || y > hi) return false;
+  return x + y >= 2 * PAD + CUT + inset * Math.SQRT2;
 }
 
-function inRoundedRect(x, y, inset, radius) {
-  const min = inset;
-  const max = 1 - inset;
-  if (x < min || x > max || y < min || y > max) return false;
-  const cx = Math.min(Math.max(x, min + radius), max - radius);
-  const cy = Math.min(Math.max(y, min + radius), max - radius);
-  const dx = x - cx;
-  const dy = y - cy;
-  return dx * dx + dy * dy <= radius * radius;
+function inPolygon(x, y, points) {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [xi, yi] = points[i];
+    const [xj, yj] = points[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
 }
 
-function chevronSdf(x, y) {
-  // Two mirrored strokes forming a "V", thick, apex near the bottom centre.
-  const apexX = 0.5;
-  const apexY = 0.72;
-  const topY = 0.28;
-  const halfWidth = 0.22;
-  const thickness = 0.105;
-  const slope = halfWidth / (apexY - topY);
-  // Distance to either branch of the V, perpendicular to the stroke.
-  const axis = Math.abs(x - apexX);
-  const dist = Math.abs(axis - slope * (apexY - y)) / Math.hypot(1, slope);
-  const visible = y >= topY && y <= apexY && axis <= halfWidth + thickness;
-  return visible ? dist - thickness / 2 : 9;
-}
+const BARS = BAR_H.map((h, i) => {
+  const x = BAR_X + i * (BAR_W + GAP);
+  const top = BASE_Y - h;
+  return [
+    [x, top + SLOPE],
+    [x + BAR_W, top],
+    [x + BAR_W, BASE_Y],
+    [x, BASE_Y],
+  ];
+});
 
-function ring(x, y, radius, thickness) {
-  const d = Math.hypot(x - 0.5, y - 0.5);
-  return Math.abs(d - radius) - thickness / 2;
+function mix(base, over, alpha) {
+  return [
+    base[0] + (over[0] - base[0]) * alpha,
+    base[1] + (over[1] - base[1]) * alpha,
+    base[2] + (over[2] - base[2]) * alpha,
+  ];
 }
 
 function sample(x, y) {
-  if (!inRoundedRect(x, y, 0.02, 0.22)) return null;
-  const t = (y - 0.02) / 0.96;
-  let color = mix(BG_TOP, BG_BOTTOM, Math.min(1, Math.max(0, t)));
-
-  const rings = [
-    [0.30, 0.014, 0.35],
-    [0.38, 0.012, 0.55],
-  ];
-  for (const [r, th, alpha] of rings) {
-    if (ring(x, y, r, th) <= 0) {
-      const arc = Math.atan2(y - 0.5, x - 0.5);
-      if (arc > -0.9 && arc < -0.1) color = mix(color, CYAN, alpha);
+  if (!insidePanel(x, y, 0)) return null;
+  let color = PANEL;
+  if (!insidePanel(x, y, STROKE)) color = mix(color, INK, INK_RIM);
+  for (const bar of BARS) {
+    if (inPolygon(x, y, bar)) {
+      color = RED;
+      break;
     }
   }
-  if (chevronSdf(x, y) <= 0) color = RED;
+  if (
+    x >= RULE_X1 &&
+    x <= RULE_X2 &&
+    Math.abs(y - RULE_Y) <= RULE_T / 2 &&
+    color[0] !== RED[0]
+  ) {
+    color = mix(color, INK, RULE_ALPHA);
+  }
   return color;
 }
 
@@ -85,8 +112,8 @@ function render(size) {
           a += 1;
         }
       }
-      const i = (py * size + px) * 4;
       if (a === 0) continue;
+      const i = (py * size + px) * 4;
       out[i] = Math.round(r / a);
       out[i + 1] = Math.round(g / a);
       out[i + 2] = Math.round(b / a);

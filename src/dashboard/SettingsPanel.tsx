@@ -91,13 +91,18 @@ export const SettingsPanel = memo(function SettingsPanel({
               Re-reads your rank, RR and match history from Riot.
             </span>
           </div>
-          <button
-            type="button"
-            className="link"
-            onClick={() => onChange({ onboarded: false })}
-          >
-            Replay setup
-          </button>
+          <div className="settings__actions">
+            <button
+              type="button"
+              className="button ghost"
+              onClick={() => onChange({ onboarded: false })}
+            >
+              Replay setup
+            </button>
+            <span className="field-hint">
+              Walk through region, key and placement again.
+            </span>
+          </div>
         </section>
 
         <section className="card settings__section">

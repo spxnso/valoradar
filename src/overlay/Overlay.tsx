@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { RankBadge } from "../components/RankBadge";
-import { percent, phaseLabel, ratio } from "../lib/format";
+import { deltaLabel, percent, phaseLabel, ratio } from "../lib/format";
 import { saveOverlayPosition } from "../lib/api";
 import { OVERLAY_VISIBILITY_EVENT } from "../lib/api";
 import { useSnapshot } from "../lib/store";
@@ -43,6 +43,10 @@ const PlayerRow = memo(function PlayerRow({ player }: RowProps) {
   const level = player?.level ? String(player.level) : null;
   const kd = hasStats && player ? ratio(player.kd) : null;
   const winRate = hasStats && player ? percent(player.winRate) : null;
+  // The last-game RR change is only meaningful for the local player; showing it
+  // for all ten rows would add a second number per cell and break the density.
+  const delta =
+    isSelf && player && player.rrDelta !== 0 ? deltaLabel(player.rrDelta) : "";
   const className = [
     "vr-row",
     isSelf ? "vr-row--self" : "",
@@ -81,6 +85,15 @@ const PlayerRow = memo(function PlayerRow({ player }: RowProps) {
         }
       >
         {name || <Dash />}
+        {delta ? (
+          <em
+            className={
+              delta.startsWith("-") ? "vr-delta delta-down" : "vr-delta delta-up"
+            }
+          >
+            {delta}
+          </em>
+        ) : null}
       </span>
       {known && player ? (
         <RankBadge

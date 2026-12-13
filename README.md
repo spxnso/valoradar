@@ -177,9 +177,10 @@ Design rules (enforced in review, see `AGENTS.md`):
   disabled only for `127.0.0.1`.
 
 Budget: JS+CSS bundle under 200 KB gzipped, release binary + resources well under
-15 MB. Actual values: **82 KB gzipped** (React + app code + CSS, plus the three
-Barlow Condensed woff2 subsets (400/600/700)), a **4.8 MB** `valoradar.exe` and a
-**1.96 MB** NSIS installer, plus the numbers in the table below.
+15 MB. Actual values: **83.3 KB JS + 6.3 KB CSS gzipped** (React + app code, and
+six self-hosted Barlow / Barlow Condensed woff2 subsets — no webfont CDN), a
+**5.2 MB** `valoradar.exe` and a **2.13 MB** NSIS installer, plus the numbers in
+the table below.
 
 ### Measured footprint
 
@@ -203,6 +204,10 @@ Notes:
 * The 0.0 % rows are literally below the sampler's resolution: no 500 ms sample
   moved the process-tree CPU time by a reportable amount. A 60 s per-process
   sample of `valoradar.exe` in the idle row reports 0 ms of CPU time.
+* "Overlay shown" means the scoreboard key is held. Between presses the window is
+  hidden, so the 467 MB row is the cost of *looking*, not of the match; the
+  in-match plateau with the panel hidden is the 0.0 % row plus one state probe
+  every 10 s.
 * The last row is a synthetic worst case: `--mock` re-emits the roster twice a
   second during agent select, while the real engine emits only when content
   changes. The 0.10 % row is the in-match plateau with the overlay rendered and
@@ -322,11 +327,21 @@ running, signed-in VALORANT client:
   asserted in `overlay_ui` tests, not just eyeballed);
 * the dashboard renders the profile card, RR curve, match history, settings, the
   engine status line and the diagnostics footer;
+* hold-to-show: with the binding set to `A`, a synthetic key press produced
+  `KeyPress(KeyA)` in the hook, the panel appeared over the desktop while the key
+  was down (`rect 2224,460 320x412`) and disappeared on release, with the phase
+  untouched. The binding name is a `KeyboardEvent.key` value (`Tab`, `A`,
+  `Escape`), and an unknown name is repaired to `Tab`;
 * `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
-  (103 tests, 3 of them opt-in live checks) and `pnpm build` pass.
+  (118 tests, 3 of them opt-in live checks) and `pnpm build` pass.
 
 Not verified: the roster/stats fan-out against a full 10-player lobby in a real
-agent select (the individual requests are verified live; the mock covers the rest of the path), and the overlay over an exclusive-fullscreen game.
+agent select (the individual requests are verified live; the mock covers the rest of the path), the overlay over an exclusive-fullscreen game, and the default
+`Tab` binding by synthetic input — `VK_TAB` injected with `keybd_event`/`SendInput`
+is filtered before it reaches any `WH_KEYBOARD_LL` hook in this environment (a
+bare C# hook probe sees it no more than the app does), so the end-to-end hold was
+verified with `A` instead. Hardware keystrokes are unaffected; the hook only
+reads them.
 
 ## Development
 
@@ -335,7 +350,7 @@ cd src-tauri
 cargo check --all-targets
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
-cargo test                       # 103 unit tests: parsers, cache TTL, auth, lockfile, wire, settings
+cargo test                       # 118 unit tests: parsers, cache TTL, auth, lockfile, wire, settings
 cargo test -- --ignored live_    # 3 opt-in checks against a running, signed-in client
 ```
 

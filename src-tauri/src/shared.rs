@@ -599,7 +599,15 @@ impl Shared {
         if self.hotkey_down.swap(down, Ordering::SeqCst) == down {
             return;
         }
-        self.apply_overlay();
+        // Called from the low-level keyboard hook, which has ~300 ms before the
+        // OS drops it for good. Showing a window can take longer than that on the
+        // first press (webview creation), so the hook thread only records the
+        // state and posts the work to the main thread. This is also where the
+        // window APIs belong: creating a webview off the main thread deadlocks.
+        let shared = Arc::clone(self);
+        if let Err(err) = self.app.run_on_main_thread(move || shared.apply_overlay()) {
+            eprintln!("valoradar: overlay apply dispatch failed: {err}");
+        }
     }
 
     /// Points the hook at a new key, validating it against the bindable table.
