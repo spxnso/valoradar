@@ -11,7 +11,7 @@ import {
   relativeTime,
 } from "../lib/format";
 import type { PlayerProfile } from "../lib/types";
-import { EmptyState, MatchTable, RrChart, StatusBanner } from "./panels";
+import { EmptyState, MapRoll, MatchTable, RrChart, StatusBanner } from "./panels";
 
 interface PlayerPageProps {
   puuid: string;
@@ -120,7 +120,9 @@ export function PlayerPage({ puuid, fallbackName, onBack }: PlayerPageProps) {
                 </span>
                 <span className="hero__rr-value">
                   {profile.rr === null ? DASH : profile.rr}
-                  <span className="hero__rr-unit">RR</span>
+                  {profile.rr === null ? null : (
+                    <span className="hero__rr-unit">RR</span>
+                  )}
                 </span>
                 {profile.rrDelta ? (
                   <span
@@ -162,16 +164,27 @@ export function PlayerPage({ puuid, fallbackName, onBack }: PlayerPageProps) {
             <div className="card-head">
               <h2 className="card-title">Ranked rating</h2>
               <span className="card-hint">
-                {profile.rrHistory.length > 0
-                  ? `last ${profile.rrHistory.length} ranked games`
-                  : "no ranked games loaded"}
+                {profile.rankTier === 0
+                  ? "unranked this act"
+                  : profile.rrHistory.length > 0
+                    ? `last ${profile.rrHistory.length} ranked games`
+                    : "no ranked games loaded"}
               </span>
             </div>
-            <RrChart
-              points={profile.rrHistory}
-              color={profile.rankColor}
-              hint={profile.peakName ? `Peak ${profile.peakName}` : undefined}
-            />
+            {profile.rankTier === 0 ? (
+              // A ladder line for an account without a rank is fiction; say so
+              // instead of drawing the mock/partial history.
+              <EmptyState
+                title="No ranked games yet"
+                detail="Placement matches or a first rank unlock this graph."
+              />
+            ) : (
+              <RrChart
+                points={profile.rrHistory}
+                color={profile.rankColor}
+                hint={profile.peakName ? `Peak ${profile.peakName}` : undefined}
+              />
+            )}
           </section>
 
           <div className="player-page__grid">
@@ -200,44 +213,7 @@ export function PlayerPage({ puuid, fallbackName, onBack }: PlayerPageProps) {
               )}
             </section>
 
-            <section className="card">
-              <div className="card-head">
-                <h2 className="card-title">Recent maps</h2>
-                <span className="card-hint">{profile.maps.length} maps</span>
-              </div>
-              {profile.maps.length === 0 ? (
-                <EmptyState
-                  title="No map data"
-                  detail="Maps appear once we can read a finished match."
-                />
-              ) : (
-                <ul className="map-roll__list">
-                  {profile.maps.map((map) => (
-                    <li key={map.mapId || map.name} className="map-roll__row">
-                      {map.splash ? (
-                        <img
-                          className="map-roll__splash"
-                          src={map.splash}
-                          alt=""
-                          width={54}
-                          height={30}
-                          loading="lazy"
-                          decoding="async"
-                          onError={(event) => {
-                            event.currentTarget.style.visibility = "hidden";
-                          }}
-                        />
-                      ) : (
-                        <span className="map-roll__splash map-roll__splash--empty" />
-                      )}
-                      <span className="map-roll__name">{map.name || DASH}</span>
-                      <span className="num">{map.matches}</span>
-                      <span className="num">{percent(map.winRate)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+            <MapRoll maps={profile.maps} title="Recent maps" />
           </div>
 
           <section className="card">

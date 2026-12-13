@@ -88,6 +88,9 @@ const CASUAL: &[StatColumn] = &[
     StatColumn::Hs,
 ];
 const SCORE_ONLY: &[StatColumn] = &[StatColumn::Kills, StatColumn::Kd, StatColumn::Hs];
+/// The documented fallback for a queue nobody registered: only the three stats
+/// every payload carries. No level, because a brand-new mode may not report one.
+const GENERIC: &[StatColumn] = &[StatColumn::Kd, StatColumn::WinRate, StatColumn::Hs];
 
 /// One registered mode.
 #[derive(Debug, Clone, Copy)]
@@ -266,7 +269,7 @@ fn generic(queue: &str) -> ModeInfo {
         name: prettify(queue),
         ranked: false,
         team_based: false,
-        columns: CASUAL.to_vec(),
+        columns: GENERIC.to_vec(),
         known: false,
     }
 }
@@ -497,6 +500,11 @@ mod tests {
         assert!(info.columns.contains(&StatColumn::WinRate));
         assert!(info.columns.contains(&StatColumn::Hs));
         assert!(!info.columns.contains(&StatColumn::Rr));
+        assert_eq!(
+            info.columns,
+            GENERIC.to_vec(),
+            "the fallback is exactly the documented generic set"
+        );
     }
 
     #[test]

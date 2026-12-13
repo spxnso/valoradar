@@ -77,11 +77,11 @@ Three optional variables make mock runs reproducible for screenshots and QA:
 ```bash
 VALORADAR_MOCK_QUEUE=deathmatch pnpm mock   # cycle one queue instead of the three
 VALORADAR_MOCK_HOLD=1           pnpm mock   # skip the menu pause, start in a lobby
-VALORADAR_MOCK_OVERLAY=1        pnpm mock   # pin the overlay open (no key press)
 ```
 
-None of them affect a live session: `--mock` prints `mock` in the diagnostics bar
-and in the snapshot, and the overlay pin is ignored outside mock mode.
+Neither affects a live session: `--mock` prints `mock` in the diagnostics bar and
+in the snapshot. There is deliberately **no** way to force the overlay open: it
+is bound to the scoreboard key and nothing else.
 
 Release build:
 
@@ -191,9 +191,9 @@ Design rules (enforced in review, see `AGENTS.md`):
   disabled only for `127.0.0.1`.
 
 Budget: JS+CSS bundle under 200 KB gzipped, release binary + resources well under
-15 MB. Actual values: **83.3 KB JS + 6.3 KB CSS gzipped** (React + app code, and
+15 MB. Actual values: **87.4 KB JS + 7.2 KB CSS gzipped** (React + app code, and
 six self-hosted Barlow / Barlow Condensed woff2 subsets — no webfont CDN), a
-**5.2 MB** `valoradar.exe` and a **2.13 MB** NSIS installer, plus the numbers in
+**5.1 MB** `valoradar.exe` and a **2.17 MB** NSIS installer, plus the numbers in
 the table below.
 
 ### Measured footprint

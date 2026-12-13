@@ -18,7 +18,11 @@ import {
   phaseLabel,
   ratio,
 } from "../lib/format";
-import { saveOverlayPosition, OVERLAY_VISIBILITY_EVENT } from "../lib/api";
+import {
+  getOverlayVisible,
+  saveOverlayPosition,
+  OVERLAY_VISIBILITY_EVENT,
+} from "../lib/api";
 import { useSnapshot } from "../lib/store";
 import type { PlayerView, Snapshot, StatColumn } from "../lib/types";
 
@@ -106,7 +110,9 @@ const PlayerRow = memo(function PlayerRow({ player, columns, showRank }: RowProp
   // locked, so the agent name stands in for the name cell.
   const name = player?.name?.trim() || (player?.incognito ? player.agent : "");
   const nameClass = player?.name?.trim() ? "vr-name" : "vr-name vr-name--agent";
-  const delta = isSelf ? deltaLabel(player?.rrDelta ?? null) : "";
+  // The RR swing only means something in a ranked queue; in deathmatch or
+  // arena the row would carry a number the mode does not have.
+  const delta = isSelf && showRank ? deltaLabel(player?.rrDelta ?? null) : "";
   const className = [
     "vr-row",
     isSelf ? "vr-row--self" : "",
@@ -236,8 +242,10 @@ const ColumnLabels = memo(function ColumnLabels({
 }) {
   return (
     <div className="vr-cols" aria-hidden="true">
+      {/* The game's scoreboard has no header over the name column, and at 320 px
+          a "PLAYER" label only crowds the agent portraits. */}
       <span />
-      <span>Player</span>
+      <span />
       {showRank ? <span /> : null}
       {columns.map((column) => (
         <span key={column} className="vr-num">
@@ -310,9 +318,16 @@ export function Overlay() {
   usePersistPosition();
 
   useEffect(() => {
+    // Subscribe first, then pull: the window can be shown before this webview
+    // finishes loading, and the show event is emitted once. Without the pull the
+    // panel would stay at opacity 0 — a transparent window over the game, which
+    // is exactly the bug this replaced.
     const pending = listen<boolean>(OVERLAY_VISIBILITY_EVENT, (event) =>
       setVisible(event.payload),
     );
+    void getOverlayVisible()
+      .then(setVisible)
+      .catch(() => undefined);
     return () => {
       void pending.then((stop) => stop());
     };

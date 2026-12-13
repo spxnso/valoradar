@@ -21,6 +21,8 @@ export const getMeta = () => invoke<Meta>("get_meta");
 export const getDiagnostics = () => invoke<Diagnostics>("get_diagnostics");
 export const flushCache = () => invoke<void>("flush_cache");
 export const hideOverlay = () => invoke<void>("hide_overlay");
+/** Pulled on mount: the visibility event is a one-shot and can be missed. */
+export const getOverlayVisible = () => invoke<boolean>("get_overlay_visible");
 /** Persists where the user dragged the panel (Rust reads the window position). */
 export const saveOverlayPosition = () => invoke<void>("save_overlay_position");
 

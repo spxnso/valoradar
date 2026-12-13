@@ -159,9 +159,16 @@ select {
 }
 
 .rank-badge-empty {
-  width: 10px;
-  height: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--line-strong);
+  background: var(--vr-dash-panel-2);
+  /* The client's one clipped corner (top-left), scaled down to a badge. */
+  clip-path: polygon(4px 0, 100% 0, 100% 100%, 0 100%, 0 4px);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
 }
 
 .rank-fallback {
@@ -271,6 +278,9 @@ select {
 .vr-cols {
   flex: none;
   height: var(--vr-labels-height);
+  /* Labels never wrap: a two-line header would break the row grid. */
+  white-space: nowrap;
+  overflow: hidden;
   font-size: var(--vr-text-label);
   font-weight: 600;
   letter-spacing: var(--vr-tracking-label);
@@ -1068,8 +1078,12 @@ body {
 .graph-body {
   position: relative;
   display: flex;
-  flex: 1;
-  min-height: 150px;
+  /* A definite height, so the SVG's `height: 100%` resolves: a percentage
+     height against a max-height parent falls back to the viewBox ratio and the
+     line then paints over the footer. */
+  flex: none;
+  height: 180px;
+  overflow: hidden;
 }
 
 .graph-axis {
@@ -1094,7 +1108,7 @@ body {
   min-width: 0;
   height: 100%;
   display: block;
-  overflow: visible;
+  overflow: hidden;
 }
 
 .sparkline-grid {
@@ -2184,6 +2198,25 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--vr-dash-gap);
+  /* A ten-row table stretched across a 1440 px window reads as a spreadsheet;
+     the client keeps its lists inside a content column. */
+  max-width: 1060px;
+}
+
+/* Same grid as a row, one size down: labels over the columns they describe. */
+.live__cols {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 150px minmax(120px, auto) 52px 52px 52px;
+  align-items: center;
+  gap: 10px;
+  height: 24px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--muted);
 }
 
 .live-page__hint {
@@ -2219,7 +2252,7 @@ body {
 
 .live__row {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1.4fr) minmax(0, 0.9fr) minmax(120px, auto) 46px 46px 46px;
+  grid-template-columns: 24px minmax(0, 1fr) 150px minmax(120px, auto) 52px 52px 52px;
   align-items: center;
   gap: 10px;
   width: 100%;
@@ -2239,6 +2272,13 @@ body {
 .live__row--self {
   box-shadow: inset 2px 0 0 var(--vr-red);
   background: var(--vr-surface-self);
+}
+
+.live__name--hidden {
+  /* Incognito: the agent name replaces the ID, so it is told apart from a real
+     Riot ID by weight and colour instead of a second glyph. */
+  color: var(--muted);
+  font-style: italic;
 }
 
 .live__name {
@@ -2338,6 +2378,7 @@ body {
 .player-page__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: var(--vr-dash-gap);
 }
 
@@ -2378,7 +2419,14 @@ body {
 }
 
 .map-roll__splash--empty {
-  background: var(--panel-2);
+  /* No splash came back: a muted plate instead of a broken-image box. */
+  background: linear-gradient(
+    135deg,
+    var(--panel-2) 0 46%,
+    var(--line) 46% 54%,
+    var(--panel-2) 54% 100%
+  );
+  opacity: 0.6;
 }
 
 .map-roll__name {

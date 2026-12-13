@@ -20,7 +20,17 @@ export const RankBadge = memo(function RankBadge({
   size = 20,
 }: RankBadgeProps) {
   if (tier === 0) {
-    return <span className="rank-badge rank-badge-empty" title="Unranked" />;
+    // Unranked (new account, placement, or a mode without a ladder): a plate of
+    // the same footprint with a muted dash, never a broken image or a hole.
+    return (
+      <span
+        className="rank-badge rank-badge-empty"
+        title="Unranked"
+        style={{ width: size, height: size }}
+      >
+        <span aria-hidden="true">–</span>
+      </span>
+    );
   }
   return (
     <span className="rank-badge" title={name} style={{ width: size, height: size }}>

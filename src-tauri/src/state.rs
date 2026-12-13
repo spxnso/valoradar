@@ -397,14 +397,8 @@ impl Engine {
         // The lobby payload is also where the mode comes from: `queueID` for
         // everything current, `gameMode` for the older shapes.
         let mode = crate::modes::detect(&value);
-        // Log a registry gap once per queue id, not once per poll: the poll is
-        // every few seconds and a chatty log is its own performance problem.
-        if !mode.known && read(&self.shared.snapshot).game_mode.queue != mode.queue {
-            eprintln!(
-                "valoradar: unknown queue \"{}\" — falling back to the generic stat set",
-                mode.queue
-            );
-        }
+        // Logs a registry gap once per queue id, not once per poll.
+        self.shared.note_mode(&mode);
         self.shared.publish(|snapshot| {
             snapshot.game_mode = mode.clone();
         });

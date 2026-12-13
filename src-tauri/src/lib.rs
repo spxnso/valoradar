@@ -65,6 +65,7 @@ pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
             commands::get_player_profile,
             commands::search_players,
             commands::get_diagnostics,
+            commands::get_overlay_visible,
             commands::hide_overlay,
             commands::save_overlay_position,
             commands::flush_cache,

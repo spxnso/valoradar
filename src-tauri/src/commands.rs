@@ -138,6 +138,15 @@ pub async fn get_diagnostics(state: State<'_, AppState>) -> Result<Diagnostics, 
     Ok(state.0.diagnostics())
 }
 
+/// Whether the panel is currently on screen.
+///
+/// The overlay window reads this once on mount: the visibility event is a
+/// one-shot, so a webview that loads after the show would never see it.
+#[tauri::command]
+pub async fn get_overlay_visible(state: State<'_, AppState>) -> Result<bool, String> {
+    Ok(state.shared().is_overlay_shown())
+}
+
 /// Persists where the user dragged the overlay.
 ///
 /// The panel reports its top-left corner; Rust turns that back into the

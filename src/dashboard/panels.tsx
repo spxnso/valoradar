@@ -2,6 +2,8 @@ import { memo } from "react";
 import { AgentIcon } from "../components/AgentIcon";
 import { RankBadge } from "../components/RankBadge";
 import { Sparkline } from "../components/Sparkline";
+import { mapArt, mapLabel, useGameData } from "../lib/gamedata";
+import type { GameData } from "../lib/types";
 import {
   count,
   DASH,
@@ -73,7 +75,9 @@ export const HeroCard = memo(function HeroCard({
           </span>
           <span className="hero__rr-value">
             {profile.rr === null ? DASH : profile.rr}
-            <span className="hero__rr-unit">RR</span>
+            {profile.rr === null ? null : (
+              <span className="hero__rr-unit">RR</span>
+            )}
           </span>
           {profile.rrDelta ? (
             <span
@@ -101,8 +105,8 @@ export const HeroCard = memo(function HeroCard({
           <dt>Win rate</dt>
           <dd>{percent(profile.winRate)}</dd>
         </div>
-        <div>
-          <dt>Matches</dt>
+        <div title="Matches listed on this page">
+          <dt>History</dt>
           <dd>{profile.matches.length || 0}</dd>
         </div>
       </dl>
@@ -318,6 +322,7 @@ export const RecentForm = memo(function RecentForm({
   matches,
   onSeeAll,
 }: RecentProps) {
+  const data = useGameData();
   const recent = matches.slice(0, 5);
   return (
     <section className="card recent">
@@ -348,7 +353,7 @@ export const RecentForm = memo(function RecentForm({
               <span className="outcome">{outcomeLabel(match.outcome)}</span>
               <AgentIcon icon={match.agentIcon} name={match.agent || "?"} size={22} />
               <span className="recent__map">
-                {match.map || "Unknown map"}
+                {mapLabel(data, match.mapId, match.map) || DASH}
                 <span className="recent__mode">{match.mode || match.queue}</span>
               </span>
               <span className="recent__score">{match.score || DASH}</span>
@@ -387,6 +392,7 @@ export const MatchTable = memo(function MatchTable({
   matches,
   compact = false,
 }: MatchTableProps) {
+  const data = useGameData();
   return (
     <div className={compact ? "table table--compact" : "table"}>
       <div className="table__head" aria-hidden="true">
@@ -416,7 +422,9 @@ export const MatchTable = memo(function MatchTable({
               <span className="table__when">{matchDate(match.startedAt)}</span>
             </span>
             <span className="table__map">
-              {match.map || "Unknown map"}
+              {mapLabel(data, match.mapId, match.map) || (
+                <span className="is-muted">{DASH}</span>
+              )}
               <span className="table__queue">{match.mode || match.queue}</span>
             </span>
             <span className="table__agent">
@@ -593,14 +601,14 @@ export const AgentRoll = memo(function AgentRoll({ matches }: SummaryProps) {
  * Derives the map breakdown from rows already in memory, so the matches tab
  * needs no extra request and no second source of truth.
  */
-export function rollMaps(matches: MatchRow[]): MapStat[] {
+export function rollMaps(matches: MatchRow[], data?: GameData): MapStat[] {
   const rows = new Map<string, MapStat & { wins: number; played: number }>();
   for (const match of matches) {
     const key = match.mapId || match.map || "unknown";
     const current = rows.get(key) ?? {
       mapId: match.mapId,
-      name: match.map || "",
-      splash: match.mapSplash,
+      name: data ? mapLabel(data, match.mapId, match.map) : match.map,
+      splash: data ? mapArt(data, match.mapId, match.mapSplash) : match.mapSplash,
       matches: 0,
       winRate: null,
       wins: 0,
@@ -676,6 +684,15 @@ export const LiveRoster = memo(function LiveRoster({
           {fetching > 0 ? ` · loading ${fetching}` : ""}
         </span>
       </div>
+      <div className="live__cols" aria-hidden="true">
+        <span />
+        <span>Player</span>
+        <span>Agent</span>
+        <span>{mode.ranked ? "Rank · RR" : ""}</span>
+        <span className="num">K/D</span>
+        <span className="num">WR</span>
+        <span className="num">HS</span>
+      </div>
       <ul className="live__rows">
         {allies.map((player) => (
           <LiveRow
@@ -714,7 +731,11 @@ interface LiveRowProps {
 }
 
 const LiveRow = memo(function LiveRow({ player, ranked, onSelect }: LiveRowProps) {
-  const name = player.name || (player.incognito ? player.agent : "") || "Unknown";
+  // Riot hides an incognito player's ID, never the agent they locked: the agent
+  // name stands in for the name cell, marked so it does not read as a duplicate
+  // of the agent column.
+  const hiddenId = player.incognito && !player.name;
+  const name = player.name || (hiddenId ? player.agent : "") || "Unknown";
   return (
     <li>
       <button
@@ -724,8 +745,13 @@ const LiveRow = memo(function LiveRow({ player, ranked, onSelect }: LiveRowProps
       >
         <AgentIcon icon={player.agentIcon} name={player.agent || "?"} size={24} />
         <span className="live__name">
-          {name}
+          <span className={hiddenId ? "live__name--hidden" : undefined}>{name}</span>
           {player.tag ? <span className="live__tag">#{player.tag}</span> : null}
+          {hiddenId ? (
+            <span className="party" title="Riot hides this player's Riot ID">
+              INC
+            </span>
+          ) : null}
           {player.partyId && !player.isSelf ? (
             <span className="party" title="Partied with someone in this lobby">
               PARTY
@@ -736,13 +762,19 @@ const LiveRow = memo(function LiveRow({ player, ranked, onSelect }: LiveRowProps
         <span className="live__agent">{player.agent || DASH}</span>
         {ranked ? (
           <span className="live__rank">
-            <RankBadge
-              tier={player.rankTier}
-              icon={player.rankIcon}
-              color={player.rankColor}
-              name={player.rankName}
-              size={18}
-            />
+            {player.rankTier > 0 ? (
+              <RankBadge
+                tier={player.rankTier}
+                icon={player.rankIcon}
+                color={player.rankColor}
+                name={player.rankName}
+                size={18}
+              />
+            ) : (
+              // No rank yet (placement, brand-new account): a muted dash, never
+              // an empty badge box that reads as a rendering bug.
+              <span className="vr-dash">{DASH}</span>
+            )}
             <span className="live__rr">
               {player.rr === null ? DASH : `${player.rr} RR`}
             </span>
@@ -763,14 +795,19 @@ const LiveRow = memo(function LiveRow({ player, ranked, onSelect }: LiveRowProps
 
 interface MapRollProps {
   maps: { mapId: string; name: string; splash: string; matches: number; winRate: number | null }[];
+  title?: string;
 }
 
 /** Recent maps: splash thumb, games and win rate. */
-export const MapRoll = memo(function MapRoll({ maps }: MapRollProps) {
+export const MapRoll = memo(function MapRoll({ maps, title = "Maps" }: MapRollProps) {
+  // The roll-up can come from Rust (`profile.maps`, splash may be empty on an
+  // older cache) or from the loaded history; both resolve through the same
+  // lookup so the thumbnails and names never disagree.
+  const data = useGameData();
   if (maps.length === 0) {
     return (
       <section className="card map-roll">
-        <h2 className="card-title">Maps</h2>
+        <h2 className="card-title">{title}</h2>
         <EmptyState
           title="No maps yet"
           detail="Maps load with your recent matches."
@@ -780,31 +817,35 @@ export const MapRoll = memo(function MapRoll({ maps }: MapRollProps) {
   }
   return (
     <section className="card map-roll">
-      <h2 className="card-title">Maps</h2>
+      <h2 className="card-title">{title}</h2>
       <ul className="map-roll__list">
-        {maps.slice(0, 6).map((map) => (
-          <li key={map.mapId || map.name} className="map-roll__row">
-            {map.splash ? (
-              <img
-                className="map-roll__splash"
-                src={map.splash}
-                alt=""
-                width={54}
-                height={30}
-                loading="lazy"
-                decoding="async"
-                onError={(event) => {
-                  event.currentTarget.style.visibility = "hidden";
-                }}
-              />
-            ) : (
-              <span className="map-roll__splash map-roll__splash--empty" />
-            )}
-            <span className="map-roll__name">{map.name}</span>
-            <span className="num">{map.matches}</span>
-            <span className="num">{percent(map.winRate)}</span>
-          </li>
-        ))}
+        {maps.slice(0, 6).map((map) => {
+          const art = mapArt(data, map.mapId, map.splash);
+          const label = mapLabel(data, map.mapId, map.name);
+          return (
+            <li key={map.mapId || label} className="map-roll__row">
+              {art ? (
+                <img
+                  className="map-roll__splash"
+                  src={art}
+                  alt=""
+                  width={54}
+                  height={30}
+                  loading="lazy"
+                  decoding="async"
+                  onError={(event) => {
+                    event.currentTarget.style.visibility = "hidden";
+                  }}
+                />
+              ) : (
+                <span className="map-roll__splash map-roll__splash--empty" />
+              )}
+              <span className="map-roll__name">{label || DASH}</span>
+              <span className="num">{map.matches}</span>
+              <span className="num">{percent(map.winRate)}</span>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

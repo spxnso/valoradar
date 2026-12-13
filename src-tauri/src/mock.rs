@@ -50,14 +50,17 @@ const INCOGNITO_SLOT: usize = 7;
 const NEW_ACCOUNT_SLOT: usize = 2;
 /// Slot with no fetched performance at all: every optional stat is a dash.
 const NO_STATS_SLOT: usize = 6;
-/// Maps used by the fake history, as blueprint paths (what Riot sends now).
+/// Maps used by the fake history, as the blueprint paths Riot actually sends, so
+/// the mock exercises `gamedata::map` exactly like a live match. The second field
+/// is the label Rust resolves at parse time; the frontend re-resolves the id
+/// through the same lookup and prefers it.
 const MAPS: [(&str, &str); 6] = [
     ("/Game/Maps/Ascent/Ascent", "Ascent"),
-    ("/Game/Maps/Bind/Bind", "Bind"),
-    ("/Game/Maps/Haven/Haven", "Haven"),
-    ("/Game/Maps/Lotus/Lotus", "Lotus"),
-    ("/Game/Maps/Split/Split", "Split"),
-    ("/Game/Maps/Jam/Jam", "Jam"),
+    ("/Game/Maps/Duality/Duality", "Bind"),
+    ("/Game/Maps/Triad/Triad", "Haven"),
+    ("/Game/Maps/Jam/Jam", "Lotus"),
+    ("/Game/Maps/Bonsai/Bonsai", "Split"),
+    ("/Game/Maps/Julie/Julie", "Sunset"),
 ];
 
 /// Small deterministic PRNG so mock data is stable between runs.
@@ -162,6 +165,7 @@ async fn enter_match(shared: &Arc<Shared>, phase: Phase, queue: &str) {
     let mode = modes::detect(
         &json!({"matchInfo": {"queueID": queue, "isRanked": queue == "competitive"}}),
     );
+    shared.note_mode(&mode);
     shared.publish(|snapshot| {
         snapshot.phase = phase;
         snapshot.match_id = format!("mock-{queue}-match");
@@ -483,6 +487,15 @@ pub fn publish_profile(shared: &Arc<Shared>) {
     });
 }
 
+/// Headshot share of one match, `None` when no shots were recorded.
+fn share(headshots: u32, bodyshots: u32, legshots: u32) -> Option<f64> {
+    let total = headshots + bodyshots + legshots;
+    if total == 0 {
+        return None;
+    }
+    Some((f64::from(headshots) * 1000.0 / f64::from(total)).round() / 10.0)
+}
+
 /// Builds a player profile page from the mock data, for any mock PUUID.
 pub fn player_profile(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile, String> {
     if puuid.is_empty() {
@@ -510,6 +523,9 @@ pub fn player_profile(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile
         });
     }
     let mut matches = Vec::with_capacity(10);
+    // Shot totals of the generated rows, so the header HS% is the pooled figure
+    // of exactly the matches the page lists.
+    let mut shots = (0u32, 0u32, 0u32);
     for index in 0..10 {
         let agent = agents
             .get((index + 3) % agents.len().max(1))
@@ -519,6 +535,19 @@ pub fn player_profile(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile
         let kills = rng.range(8, 30) as u32;
         let deaths = rng.range(8, 22) as u32;
         let win = index % 3 != 0;
+        // Shots are generated, not guessed, so the header HS% is the pooled
+        // figure of exactly the rows in the list below it.
+        let total_shots = rng.range(45, 95) as u32;
+        // 18 % to 45 % headshots: what a real profile looks like. (An earlier
+        // value divided by 10 000 twice and produced a 2 % header.)
+        let headshots = ((f64::from(total_shots) * rng.range(1800, 4500) as f64 / 10_000.0).round()
+            as u32)
+            .min(total_shots);
+        let legshots = rng.range(0, 6) as u32;
+        let bodyshots = total_shots.saturating_sub(headshots + legshots);
+        shots.0 += headshots;
+        shots.1 += bodyshots;
+        shots.2 += legshots;
         matches.push(MatchRow {
             match_id: format!("{puuid}-match-{index:02}"),
             map_id: map.0.to_string(),
@@ -534,7 +563,7 @@ pub fn player_profile(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile
             deaths,
             assists: rng.range(2, 12) as u32,
             kd: crate::players::kd(kills, deaths),
-            hs_pct: Some(rng.range(80, 320) as f64 / 10.0),
+            hs_pct: share(headshots, bodyshots, legshots),
             score: if win {
                 "13-9".to_string()
             } else {
@@ -562,6 +591,9 @@ pub fn player_profile(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile
         recent.deaths += row.deaths;
         recent.assists += row.assists;
     }
+    recent.headshots = shots.0;
+    recent.bodyshots = shots.1;
+    recent.legshots = shots.2;
     let mut agents_rollup: Vec<AgentStat> = Vec::new();
     for agent in agents.iter().take(4) {
         agents_rollup.push(AgentStat {

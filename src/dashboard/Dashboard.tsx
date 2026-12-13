@@ -7,6 +7,7 @@ import {
   setSettings,
 } from "../lib/api";
 import { riotId } from "../lib/format";
+import { useGameData } from "../lib/gamedata";
 import { profileStore, useProfile, useSnapshot } from "../lib/store";
 import type { Diagnostics, DirectoryEntry, Meta, Settings } from "../lib/types";
 import { Onboarding } from "./Onboarding";
@@ -163,7 +164,11 @@ export function Dashboard() {
     [openPlayer, snapshot.roster],
   );
 
-  const mapRoll = useMemo(() => rollMaps(profile.matches), [profile.matches]);
+  const gameData = useGameData();
+  const mapRoll = useMemo(
+    () => rollMaps(profile.matches, gameData),
+    [profile.matches, gameData],
+  );
 
   const offline = snapshot.phase === "offline";
   const signedOut = useMemo(() => signedOutNote(snapshot.note.toLowerCase()), [snapshot.note]);

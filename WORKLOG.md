@@ -409,10 +409,13 @@ name → PUUID endpoint).
 
 ### Verification harness
 
-`VALORADAR_MOCK_QUEUE`, `VALORADAR_MOCK_HOLD` and `VALORADAR_MOCK_OVERLAY`
-(documented in README) make a screenshot run deterministic: one queue, no menu
-pause, panel pinned open without a key press. The pin only applies while
-`snapshot.mode == "mock"`.
+`VALORADAR_MOCK_QUEUE` and `VALORADAR_MOCK_HOLD` (documented in README) make a
+screenshot run deterministic: one queue, no menu pause. A third variable that
+pinned the panel open was **removed after one run**: during a live game it left
+the panel permanently on screen, which is the exact failure the hold-to-look
+design exists to prevent. Screenshots of the panel are taken through the
+WebView2 debug port instead (`Page.captureScreenshot`), which never changes what
+the player sees.
 
 ### Addendum — free-for-all geometry
 
@@ -433,3 +436,59 @@ exclusively fullscreen on the review machine: an always-on-top window cannot be
 composited there, and forcing one over a live game is exactly what this app must
 never do. Screenshots are taken once the game is closed, with
 `VALORADAR_MOCK_*` and a mock-only dashboard tab selector.
+
+## Chunk 5 — screenshot review pass (data bugs, mode columns, profiles)
+
+Three full passes over every screen in `--mock`, each captured through the
+WebView2 debug port (`Page.captureScreenshot`, never by showing the window over
+the game). Every finding below was found by *looking* at a capture, not by
+reading code, and each one is fixed in this chunk.
+
+### Fixed during the pass
+
+| Symptom in the capture | Root cause | Fix |
+| --- | --- | --- |
+| Overlay header read `PLA / YER` | label cell narrower than the word, no `nowrap` | the name column has no header (the game has none either) and `.vr-cols` is `nowrap` |
+| Own row showed `-19` in deathmatch, a mode with no ladder | delta rendered whenever `isSelf`, regardless of mode | delta gated on the mode's rank column |
+| Unknown queue showed `LVL` | fallback pointed at `CASUAL` while the docs promised K/D · WR · HS | dedicated `GENERIC` column set, test asserts the exact set |
+| Unknown queue logged nothing in mock | the once-per-queue log lived in the live engine loop only | `Shared::note_mode`, called by both drivers; one line per queue id, verified in the dev log |
+| Maps list on the profile page showed grey placeholders | `PlayerPage` duplicated the map list instead of reusing `MapRoll`, and read `splash` straight off the payload | `PlayerPage` renders `<MapRoll/>`; `MapRoll`/`MatchTable`/`RecentForm` resolve through `gamedata` (`mapLabel`/`mapArt`) so a cache without art still shows the real map |
+| `JAM` as a map name | the mock shipped a hand-written label for a real blueprint path | mock uses real paths (`/Game/Maps/Jam/Jam` = Lotus) and lets the lookup name it |
+| Profile header `HEADSHOTS 2 %` | mock generated `total × 80…340 / 10 000` — a 0.8–3.4 % band | `total × 1800…4500 / 10 000` (18–45 %), matching the per-row values |
+| RR line drew *over* the footer | `.graph-body` had no definite height, so the SVG's `height: 100%` fell back to the viewBox ratio (≈354 px) and painted past the card | definite 180 px height + `overflow: hidden`; the chart no longer grows to fill a tall grid row |
+| Unranked hero showed a broken-image square and `–RR` | `RankBadge` rendered an empty `<span>` for tier 0, hero always printed the `RR` unit | tier 0 renders a chamfered plate with a dash at the requested size; the `RR` unit is hidden when the rating is unknown |
+| Unranked profile drew an RR graph of 0–9 RR | chart rendered whatever history existed | an account without a rank gets `No ranked games yet` instead of a fictional ladder |
+| Current-match table had a 300 px hole between AGENT and K/D | agent column was proportional (`0.9fr`) | fixed 150 px agent column, name takes the slack: name left, stats block right, like the scoreboard |
+| Incognito player looked like a duplicated name | agent name filled the name cell *and* the agent cell with no marker | name in slate italic with an `INC` chip, agent column unchanged |
+
+### Verification
+
+* `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test` → **147 passing**, `pnpm exec tsc --noEmit`, `pnpm build`
+  (87.4 kB gzip JS, 7.2 kB gzip CSS), `pnpm tauri build` (release).
+* Overlay captured in five modes: competitive (RR · K/D · WR · HS, badges),
+  deathmatch (K · K/D · HS, no badges, single list), team deathmatch
+  (same columns, allies/enemies split), unrated (LVL · K/D · WR · HS) and an
+  unregistered queue `future_mode_9000` (K/D · WR · HS, logged once).
+* Dashboard: overview, matches, current match, a ranked profile, a brand-new
+  unranked profile, settings.
+* Panel composited over a real 2560×1440 VALORANT frame at the default
+  placement (`x = 2560 − 16 − 320`, `y = 460`): the panel's rect
+  (2224, 460 → 2544, 872) clears the measured kill-feed zone (y ≤ 400 at 1440p)
+  and the optional FPS/packet-loss widget (y ≤ 440). At 1920×1080 the default is
+  `y = 348`, below the 336 px reserve the tests pin.
+
+### Deliberately not done
+
+* **Act/episode labels on the RR graph.** They need `valorant-api.com/v1/seasons`
+  (a fourth static fetch, a cache schema bump and act-boundary maths). The task's
+  profile scope lists rank + RR graph, not act context, so the graph says
+  `last 12 ranked games` and the peak is named instead. This is the next thing I
+  would build: it turns the graph from "a line" into "this act, episode 9 act 3".
+* **Hover detail on overlay rows.** The panel is click-through by design, so a
+  hover state could never be read by the player. Detail belongs on the dashboard.
+* **In-game hotkey test.** The hold-to-show path is covered by unit tests and the
+  visibility event now re-syncs on webview mount (`getOverlayVisible`), but no
+  automated test can synthesise a global Tab press without sending input to the
+  desktop. Needs one human keypress in a real match.
+* **Party markers in the overlay** (still dashboard-only): 320 px is the budget.

@@ -118,3 +118,24 @@ export function agentNameOf(source: GameData, alias: string, fallback = ""): str
 export function mapNameOf(source: GameData, alias: string, fallback = ""): string {
   return mapOf(source, alias)?.name || fallback;
 }
+
+/**
+ * Map name for a match row: prefer the shared lookup (which understands the
+ * blueprint paths Riot now sends) and only then the name Rust already stored.
+ */
+export function mapLabel(
+  source: GameData,
+  mapId: string,
+  fallback = "",
+): string {
+  return mapOf(source, mapId)?.name || fallback;
+}
+
+/** Splash art for a match row, same precedence as `mapLabel`. */
+export function mapArt(
+  source: GameData,
+  mapId: string,
+  fallback = "",
+): string {
+  return mapOf(source, mapId)?.splash || fallback;
+}

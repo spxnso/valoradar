@@ -443,6 +443,21 @@ impl Shared {
         }
     }
 
+    /// Reports a queue the mode registry does not know, once per mode change.
+    ///
+    /// Both drivers call this (the live engine after parsing a lobby, the mock
+    /// after picking a queue), so a registry gap shows up in the log whichever
+    /// build it appears in — without one `eprintln!` per poll.
+    pub fn note_mode(&self, mode: &crate::modes::ModeInfo) {
+        if mode.known || read(&self.snapshot).game_mode.queue == mode.queue {
+            return;
+        }
+        eprintln!(
+            "valoradar: unknown queue \"{}\" — falling back to the generic stat set",
+            mode.queue
+        );
+    }
+
     /// Mutates the snapshot and emits it when anything changed.
     pub fn publish(&self, update: impl FnOnce(&mut Snapshot)) -> bool {
         let _guard = lock(&self.publish_lock);
@@ -613,13 +628,11 @@ impl Shared {
         if !existed {
             self.place_overlay();
         }
-        // `VALORADAR_MOCK_OVERLAY=1` pins the panel open in mock mode so a
-        // screenshot run does not need a real key press. It has no effect on a
-        // live session and never shows the panel outside a game.
-        let pinned = snapshot.mode == "mock"
-            && std::env::var("VALORADAR_MOCK_OVERLAY").is_ok_and(|value| value.trim() == "1");
+        // Hold-to-look, and nothing else: no debug mode can leave the panel on
+        // screen, because a tracker that covers the game is worse than no
+        // tracker at all.
         let visible = overlay_visible(
-            self.hotkey_down.load(Ordering::SeqCst) || pinned,
+            self.hotkey_down.load(Ordering::SeqCst),
             snapshot.phase,
             settings.overlay_enabled,
             snapshot.roster.len(),
@@ -670,6 +683,16 @@ impl Shared {
     pub fn apply_hotkey(&self, name: &str) {
         self.hotkey_target
             .store(crate::hotkey::target(name), Ordering::SeqCst);
+    }
+
+    /// True while the panel is on screen.
+    ///
+    /// The overlay webview calls this when it mounts: the "show" event is
+    /// emitted once, and a window that is shown before its webview finished
+    /// loading would otherwise miss it and stay at `opacity: 0` forever — a
+    /// fully transparent panel over the game.
+    pub fn is_overlay_shown(&self) -> bool {
+        self.overlay_shown.load(Ordering::SeqCst)
     }
 
     /// Fades the panel out, then hides the window.
