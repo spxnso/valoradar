@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@fontsource/barlow':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@fontsource/barlow-condensed':
         specifier: ^5.3.1
         version: 5.3.1
@@ -283,6 +286,9 @@ packages:
 
   '@fontsource/barlow-condensed@5.3.1':
     resolution: {integrity: sha512-SEowCWoitdlMlYn4zSME7DcmpLwU5KFOnoyetqwJ7FowreqvUlBVIF1vD4csKU8zEcRMOlcE8yBmf0nuJKXBrg==}
+
+  '@fontsource/barlow@5.3.1':
+    resolution: {integrity: sha512-DCT5hgbBgsoRyDKOyUfEppybRNfS8VNpyUSt6VhHmkqR1ZcFu4Iq+XJmXY+tnBnnRSDuACs0makE/TT04WMoaA==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -931,6 +937,8 @@ snapshots:
     optional: true
 
   '@fontsource/barlow-condensed@5.3.1': {}
+
+  '@fontsource/barlow@5.3.1': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

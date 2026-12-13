@@ -31,6 +31,8 @@ pub struct Settings {
     pub overlay_click_through: bool,
     /// Key held down to show the overlay (the game's scoreboard key).
     pub overlay_hotkey: String,
+    /// False until the first-run wizard has been completed.
+    pub onboarded: bool,
     /// Fetch K/D/A and HS% for lobby players (the request-heavy part).
     pub deep_stats: bool,
     /// Screen corner the overlay docks to: distance from the top of the screen
@@ -53,6 +55,7 @@ impl Default for Settings {
             overlay_enabled: true,
             overlay_click_through: true,
             overlay_hotkey: crate::hotkey::DEFAULT_KEY.to_string(),
+            onboarded: false,
             deep_stats: true,
             overlay_top: overlay_ui::DEFAULT_TOP,
             overlay_right: overlay_ui::DEFAULT_RIGHT,
@@ -116,6 +119,7 @@ mod tests {
         assert_eq!(settings.overlay_top, overlay_ui::DEFAULT_TOP);
         assert_eq!(settings.overlay_right, 16);
         assert_eq!(settings.overlay_hotkey, "Tab");
+        assert!(!settings.onboarded, "a fresh install starts in onboarding");
     }
 
     #[test]

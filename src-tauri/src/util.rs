@@ -30,15 +30,29 @@ pub fn unix_now_millis() -> i64 {
 
 /// Writes `bytes` to `path` via a temporary file + rename so a crash mid-write
 /// cannot truncate the previous cache.
+///
+/// The temporary name is unique per write: two settings saves can land at the
+/// same time (a toggle and a spin field), and a shared `.tmp` name made the
+/// second rename lose its source file.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
+    tmp.push(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
     let tmp = std::path::PathBuf::from(tmp);
     std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)?;
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        std::fs::remove_file(&tmp).ok();
+        return Err(err);
+    }
     Ok(())
 }
 
@@ -166,6 +180,30 @@ mod tests {
         atomic_write(&path, b"two").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"two");
         assert!(!dir.join("cache.json.tmp").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn atomic_write_survives_concurrent_writers() {
+        let dir = std::env::temp_dir().join(format!("valoradar-race-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let handles: Vec<_> = (0..8)
+            .map(|index| {
+                let path = path.clone();
+                std::thread::spawn(move || atomic_write(&path, format!("{index}").as_bytes()))
+            })
+            .collect();
+        for handle in handles {
+            assert!(handle.join().expect("writer thread panicked").is_ok());
+        }
+        assert!(std::fs::read(&path).is_ok());
+        assert_eq!(
+            std::fs::read_dir(&dir)
+                .expect("temp dir")
+                .filter_map(std::result::Result::ok)
+                .count(),
+            1
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

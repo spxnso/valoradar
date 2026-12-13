@@ -1,6 +1,9 @@
 import { StrictMode } from "react";
-// One font package, latin subset only: Barlow Condensed is the free stand-in
-// for VALORANT's Tungsten/DIN Next (see design-tokens.css).
+// Two font packages, latin subsets only: Barlow Condensed stands in for
+// Tungsten (display) and Barlow for DIN Next (UI text). See design-tokens.css.
+import "@fontsource/barlow/latin-400.css";
+import "@fontsource/barlow/latin-500.css";
+import "@fontsource/barlow/latin-600.css";
 import "@fontsource/barlow-condensed/latin-400.css";
 import "@fontsource/barlow-condensed/latin-600.css";
 import "@fontsource/barlow-condensed/latin-700.css";

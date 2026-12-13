@@ -194,21 +194,31 @@ pub fn publish_profile(shared: &Arc<Shared>) {
     }
     let mut matches = Vec::with_capacity(10);
     for index in 0..10 {
+        // A small pool so the per-agent breakdown has repeats to group: four
+        // agents over ten games reads like a real history.
+        let pool = [2usize, 5, 8, 2, 11, 5, 2, 8, 11, 5];
         let agent = assets
             .agents
             .values()
-            .nth(index % assets.agents.len().max(1))
+            .nth(pool[index % pool.len()] % assets.agents.len().max(1))
             .cloned()
             .unwrap_or_default();
         let kills = rng.range(8, 30) as u32;
         let deaths = rng.range(8, 22) as u32;
+        let won = index % 3 != 0;
+        // A win always gains RR and a loss always costs it, as in the real game.
+        let rr_delta = if won {
+            rng.range(14, 26)
+        } else {
+            rng.range(-24, -12)
+        };
         matches.push(MatchRow {
             match_id: format!("mock-match-{index:02}"),
             map: ["Ascent", "Bind", "Haven", "Lotus", "Split", "Sunset"][index % 6].to_string(),
             queue: "competitive".to_string(),
             agent: agent.name,
             agent_icon: agent.icon,
-            won: index % 3 != 0,
+            won,
             kills,
             deaths,
             assists: rng.range(2, 12) as u32,
@@ -220,7 +230,7 @@ pub fn publish_profile(shared: &Arc<Shared>) {
             hs_pct: rng.range(80, 320) as f64 / 10.0,
             score: if index % 3 == 0 { "9-13" } else { "13-8" }.to_string(),
             started_at: unix_now() - (index as i64 + 1) * 2_400,
-            rr_delta: rng.range(-20, 25),
+            rr_delta,
             rank_tier: tier,
         });
     }

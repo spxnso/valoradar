@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
-import { Sparkline } from "../components/Sparkline";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getDiagnostics,
   getMeta,
@@ -7,13 +6,30 @@ import {
   refreshProfile,
   setSettings,
 } from "../lib/api";
-import { phaseLabel } from "../lib/format";
+import { riotId } from "../lib/format";
 import { profileStore, useProfile, useSnapshot } from "../lib/store";
 import type { Diagnostics, Meta, Settings } from "../lib/types";
-import { MatchList, ProfileCard } from "./panels";
+import { Onboarding } from "./Onboarding";
+import {
+  AgentRoll,
+  EmptyState,
+  HeroCard,
+  MatchSummary,
+  MatchTable,
+  RecentForm,
+  RrGraph,
+  StatusBanner,
+  TrendTiles,
+} from "./panels";
 import { DiagnosticsBar, SettingsPanel } from "./SettingsPanel";
 
-type Tab = "overview" | "settings";
+type Tab = "overview" | "matches" | "settings";
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "matches", label: "Matches" },
+  { id: "settings", label: "Settings" },
+];
 
 /**
  * Main window: own profile, RR graph, match history, settings.
@@ -59,88 +75,219 @@ export function Dashboard() {
       .finally(() => setBusy(false));
   }, []);
 
-  const changeSettings = useCallback(
-    (patch: Partial<Settings>) => {
-      setSettingsState((current) => {
-        if (!current) return current;
-        const next = { ...current, ...patch };
-        void setSettings(next)
-          .then((saved) => setSettingsState(saved))
-          .catch(() => setSettingsState(current));
-        return next;
-      });
-    },
-    [],
-  );
+  /**
+   * Every settings write goes through here: the Rust side validates, persists and
+   * returns the stored value, which replaces the optimistic copy.
+   *
+   * The latest stored value lives in a ref so the save is invoked exactly once
+   * per change — React may run a state updater twice (StrictMode), and a side
+   * effect inside one fired duplicate writes.
+   */
+  const latest = useRef<Settings | null>(null);
+  useEffect(() => {
+    latest.current = settings;
+  }, [settings]);
+
+  const changeSettings = useCallback((patch: Partial<Settings>) => {
+    const current = latest.current;
+    if (!current) return;
+    const next = { ...current, ...patch };
+    latest.current = next;
+    setSettingsState(next);
+    void setSettings(next)
+      .then((saved) => {
+        latest.current = saved;
+        setSettingsState(saved);
+      })
+      .catch(() => setSettingsState(current));
+  }, []);
+
+  const finishOnboarding = useCallback(() => {
+    changeSettings({ onboarded: true });
+    setTab("overview");
+  }, [changeSettings]);
+
+  const offline = snapshot.phase === "offline";
+  const signedOut = useMemo(() => {
+    const note = snapshot.note.toLowerCase();
+    return signedOutNote(note);
+  }, [snapshot.note]);
+
+  if (!settings) {
+    return (
+      <div className="app app--loading">
+        <span className="skeleton skeleton--title" />
+        <span className="skeleton skeleton--block" />
+      </div>
+    );
+  }
+
+  if (!settings.onboarded) {
+    return (
+      <Onboarding
+        settings={settings}
+        meta={meta}
+        onChange={changeSettings}
+        onFinish={finishOnboarding}
+      />
+    );
+  }
+
+  const hasProfile = Boolean(profile.puuid);
+  const name = hasProfile
+    ? riotId(profile.name, profile.tag)
+    : snapshot.selfName || "Not signed in";
 
   return (
     <div className="app">
       <header className="topbar">
-        <span className="brand">VALORADAR</span>
-        <span className={`phase-chip phase-${snapshot.phase}`}>
-          {phaseLabel(snapshot.phase)}
+        <span className="brand">
+          <span className="brand__mark" />
+          VALORADAR
         </span>
-        {snapshot.note ? (
-          <span className="status-note" title={snapshot.note}>
-            {snapshot.note}
-          </span>
-        ) : null}
-        {snapshot.mode === "mock" ? <span className="chip mock">mock</span> : null}
-        {meta ? <span className="chip subtle">v{meta.version}</span> : null}
-        <span className="spacer" />
-        <nav className="tabs">
-          <button
-            className={tab === "overview" ? "tab active" : "tab"}
-            onClick={() => setTab("overview")}
-          >
-            Overview
-          </button>
-          <button
-            className={tab === "settings" ? "tab active" : "tab"}
-            onClick={() => setTab("settings")}
-          >
-            Settings
-          </button>
+        <nav className="tabs" aria-label="Sections">
+          {TABS.map((entry) => (
+            <button
+              key={entry.id}
+              className={tab === entry.id ? "tab tab--active" : "tab"}
+              onClick={() => setTab(entry.id)}
+            >
+              {entry.label}
+            </button>
+          ))}
         </nav>
-        <button className="button" onClick={refresh} disabled={busy}>
-          {busy ? "Refreshing…" : "Refresh"}
+        <span className="spacer" />
+        <div className="topbar__status">
+          <span className={`phase-chip phase-${snapshot.phase}`}>
+            {snapshot.phase === "agent_select"
+              ? "Agent select"
+              : snapshot.phase === "in_match"
+                ? "In match"
+                : snapshot.phase === "menu"
+                  ? "In menu"
+                  : "Offline"}
+          </span>
+          {snapshot.mode === "mock" ? <span className="chip">Mock</span> : null}
+        </div>
+        <button
+          className="button"
+          onClick={refresh}
+          disabled={busy}
+          title="Re-read your profile from Riot"
+        >
+          {busy ? "Syncing…" : "Refresh"}
         </button>
       </header>
+
+      <div className="banners">
+        {offline ? (
+          <StatusBanner
+            tone="info"
+            title="VALORANT is not running"
+            detail="Start the game to pick up agent select and live matches. Everything below is the last known data."
+          />
+        ) : null}
+        {signedOut ? (
+          <StatusBanner
+            tone="warn"
+            title="Riot session not available"
+            detail={snapshot.note}
+          />
+        ) : null}
+        {profile.error ? (
+          <StatusBanner
+            tone="warn"
+            title="Profile refresh failed"
+            detail={`${profile.error} — the last successful data is kept.`}
+          />
+        ) : null}
+      </div>
 
       <main className="content">
         {tab === "overview" ? (
           <div className="overview">
-            <ProfileCard profile={profile} snapshot={snapshot} />
-            <div className="overview-main">
-              <section className="card graph-card">
+            <HeroCard
+              profile={profile}
+              name={name}
+              region={settings.region}
+              fallbackName={snapshot.selfName}
+            />
+            <TrendTiles profile={profile} />
+            <RrGraph profile={profile} />
+            <RecentForm matches={profile.matches} onSeeAll={() => setTab("matches")} />
+            <section className="card card--wide">
+              <div className="card-head">
+                <h2 className="card-title">Match history</h2>
+                <button className="link" onClick={() => setTab("matches")}>
+                  All matches →
+                </button>
+              </div>
+              {profile.matches.length === 0 ? (
+                <EmptyState
+                  title="No competitive games yet"
+                  detail="Play a ranked game and the result shows up here within a second."
+                />
+              ) : (
+                <MatchTable matches={profile.matches.slice(0, 6)} compact />
+              )}
+            </section>
+          </div>
+        ) : null}
+
+        {tab === "matches" ? (
+          <div className="matches">
+            <MatchSummary matches={profile.matches} />
+            <div className="matches__grid">
+              <section className="card">
                 <div className="card-head">
-                  <h2 className="card-title">Ranked rating</h2>
+                  <h2 className="card-title">Recent matches</h2>
                   <span className="card-hint">
-                    last {profile.rrHistory.length || 0} games
+                    {profile.matches.length} loaded
                   </span>
                 </div>
-                <Sparkline
-                  values={profile.rrHistory.map((point) => point.rr)}
-                  color={profile.rankColor}
-                />
+                {profile.matches.length === 0 ? (
+                  <EmptyState
+                    title="No matches to show"
+                    detail="Competitive games appear here with kills, headshots and RR change."
+                  />
+                ) : (
+                  <MatchTable matches={profile.matches} />
+                )}
               </section>
-              <MatchList matches={profile.matches} />
+              <AgentRoll matches={profile.matches} />
             </div>
           </div>
-        ) : settings ? (
+        ) : null}
+
+        {tab === "settings" ? (
           <SettingsPanel
             settings={settings}
             meta={meta}
             onChange={changeSettings}
             onRefresh={refresh}
             busy={busy}
+            diagnostics={diagnostics}
           />
-        ) : (
-          <p className="empty">Loading settings…</p>
-        )}
+        ) : null}
       </main>
 
       <DiagnosticsBar diagnostics={diagnostics} />
     </div>
+  );
+}
+
+/**
+ * Notes that mean the local Riot session is gone, not a transient failure.
+ * The Rust side emits `credentials unavailable (no-session)` while the player
+ * has not signed in, so match the error kind rather than the bare word.
+ */
+function signedOutNote(note: string): boolean {
+  if (!note) return false;
+  return (
+    note.includes("credentials unavailable") ||
+    note.includes("no-session") ||
+    note.includes("401") ||
+    note.includes("session expired") ||
+    note.includes("not signed in")
   );
 }

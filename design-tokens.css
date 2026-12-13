@@ -107,12 +107,15 @@
   /* Tungsten + DIN Next are commercial; Barlow Condensed is the free stand-in
      (condensed grotesque, tall caps, tight sidebearings). */
   --vr-font: "Barlow Condensed", "Oswald", "Arial Narrow", "Segoe UI", sans-serif;
+  --vr-font-ui: "Barlow", "Inter", "Segoe UI", system-ui, sans-serif;
   --vr-font-numeric: "Barlow Condensed", "DIN Alternate", monospace;
   --vr-text-title: 13px; /* panel title */
   --vr-text-tab: 13px; /* top-level tabs / nav */
   --vr-text-label: 10px; /* column labels, chips, units */
   --vr-text-section: 11px; /* team headers */
   --vr-text-body: 14px; /* player rows */
+  --vr-text-ui: 13px; /* dashboard body */
+  --vr-text-ui-sm: 12px; /* secondary UI text */
   --vr-text-figure: 13px; /* numerals */
   --vr-tracking-title: 0.16em;
   --vr-tracking-label: 0.18em;
@@ -128,6 +131,11 @@
   --vr-dash-bar: var(--vr-bar);
   --vr-dash-line: rgba(236, 232, 225, 0.08);
   --vr-dash-line-strong: rgba(236, 232, 225, 0.16);
+  /* Product scale: dashboard rhythm. */
+  --vr-dash-gap: 16px;
+  --vr-dash-pad: 24px;
+  --vr-dash-rail: 56px;
+  --vr-dash-top: 60px;
   --vr-dash-win: var(--vr-ink);
   --vr-dash-loss: var(--vr-red);
 }

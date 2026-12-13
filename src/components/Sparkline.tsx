@@ -2,39 +2,41 @@ import { memo } from "react";
 
 interface SparklineProps {
   values: number[];
-  height?: number;
   color?: string;
 }
 
 /**
- * Dependency-free RR sparkline. Rendered once per profile refresh, not on a
- * timer, and pure SVG so there is no layout thrash.
+ * Dependency-free RR line chart. Pure SVG sized by its container, redrawn only
+ * when the profile revision changes: no timer, no layout thrash, no library.
+ *
+ * `preserveAspectRatio="none"` lets the path fill any card height; strokes keep
+ * their hairline weight thanks to `vector-effect: non-scaling-stroke`. Colours go
+ * through `style` so a CSS custom property can be passed straight in.
  */
 export const Sparkline = memo(function Sparkline({
   values,
-  height = 120,
-  color = "#56d6d6",
+  color = "var(--vr-ink)",
 }: SparklineProps) {
   if (values.length < 2) {
-    return (
-      <div className="sparkline-empty" style={{ height }}>
-        Not enough finished games yet
-      </div>
-    );
+    return <div className="sparkline-empty">Not enough finished games yet</div>;
   }
-  const width = 560;
-  const padding = 10;
+
+  const width = 1000;
+  const height = 300;
+  const padX = 6;
+  const padY = 14;
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
-  const stepX = (width - padding * 2) / (values.length - 1);
-  const points = values.map((value, index) => {
-    const x = padding + index * stepX;
-    const y = height - padding - ((value - min) / span) * (height - padding * 2);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  const stepX = (width - padX * 2) / (values.length - 1);
+  const coords = values.map((value, index) => {
+    const x = padX + index * stepX;
+    const y = height - padY - ((value - min) / span) * (height - padY * 2);
+    return [x, y] as const;
   });
-  const line = `M${points.join(" L")}`;
-  const area = `${line} L${(width - padding).toFixed(1)},${height - padding} L${padding},${height - padding} Z`;
+  const line = `M${coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" L")}`;
+  const area = `${line} L${(width - padX).toFixed(1)},${height} L${padX},${height} Z`;
+  const [lastX, lastY] = coords[coords.length - 1];
 
   return (
     <svg
@@ -44,14 +46,19 @@ export const Sparkline = memo(function Sparkline({
       role="img"
       aria-label={`Ranked rating history, ${values.length} games`}
     >
-      <path d={area} fill={color} opacity="0.12" />
-      <path d={line} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" />
-      <text x={padding} y={12} className="sparkline-label">
-        {max}
-      </text>
-      <text x={padding} y={height - 2} className="sparkline-label">
-        {min}
-      </text>
+      {[0.25, 0.5, 0.75].map((ratio) => (
+        <line
+          key={ratio}
+          className="sparkline-grid"
+          x1="0"
+          x2={width}
+          y1={height * ratio}
+          y2={height * ratio}
+        />
+      ))}
+      <path className="sparkline-area" d={area} style={{ fill: color }} />
+      <path className="sparkline-line" d={line} style={{ stroke: color }} />
+      <circle className="sparkline-tip" cx={lastX} cy={lastY} r="3" style={{ fill: color }} />
     </svg>
   );
 });
