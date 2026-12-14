@@ -4,6 +4,7 @@ import type {
   Diagnostics,
   DirectoryEntry,
   GameData,
+  MatchView,
   Meta,
   PlayerProfile,
   Profile,
@@ -34,6 +35,20 @@ export const getPlayerProfile = (puuid: string) =>
 /** Local directory search by Riot ID (name or `name#tag`). */
 export const searchPlayers = (query: string) =>
   invoke<DirectoryEntry[]>("search_players", { query });
+
+/** One finished match: both teams and every player. */
+export const getMatch = (matchId: string) =>
+  invoke<MatchView>("get_match", { matchId });
+
+/**
+ * Global lookup by Riot ID, scoped to a region. Rejects with a stable code:
+ * `no-key`, `not-found`, `bad-key`, `rate-limited`, `transport`.
+ */
+export const lookupPlayer = (region: string, name: string, tag: string) =>
+  invoke<PlayerProfile>("lookup_player", { region, name, tag });
+
+/** Stores (or clears) the optional community-API key. */
+export const setApiKey = (key: string) => invoke<Meta>("set_api_key", { key });
 
 /** Event names emitted by the Rust side. */
 export const SNAPSHOT_EVENT = "valoradar://snapshot";

@@ -117,6 +117,16 @@ export interface Profile {
   rr: number | null;
   rrDelta: number | null;
   peakName: string;
+  peakTier: number;
+  peakIcon: string;
+  peakColor: string;
+  /** Player card hero art (the wide art). */
+  card: string;
+  /** Player card avatar (the small art). */
+  cardSmall: string;
+  agents: AgentStat[];
+  maps: MapStat[];
+  weapons: WeaponStat[];
   wins: number;
   kd: number | null;
   winRate: number | null;
@@ -146,6 +156,15 @@ export interface MapStat {
   winRate: number | null;
 }
 
+/** Per-weapon roll-up: kills and the share of all kills. */
+export interface WeaponStat {
+  weaponId: string;
+  name: string;
+  icon: string;
+  kills: number;
+  share: number;
+}
+
 /** Another player's page: same shape as the own profile plus roll-ups. */
 export interface PlayerProfile {
   puuid: string;
@@ -157,6 +176,9 @@ export interface PlayerProfile {
   rankIcon: string;
   rankColor: string;
   peakName: string;
+  peakTier: number;
+  peakIcon: string;
+  peakColor: string;
   rr: number | null;
   rrDelta: number | null;
   wins: number;
@@ -168,8 +190,67 @@ export interface PlayerProfile {
   recentMatches: MatchRow[];
   agents: AgentStat[];
   maps: MapStat[];
+  weapons: WeaponStat[];
+  /** Player card avatar URL. */
+  card: string;
+  /** Player card hero art URL. */
+  cardWide: string;
+  /** `riot` for the local pipeline, `community` for the keyed API. */
+  source: string;
+  region: string;
   updatedAt: number;
   isSelf: boolean;
+}
+
+/** One player row of a match page. */
+export interface MatchPlayer {
+  puuid: string;
+  name: string;
+  tag: string;
+  incognito: boolean;
+  agentId: string;
+  agent: string;
+  agentIcon: string;
+  card: string;
+  rankTier: number;
+  rankName: string;
+  rankIcon: string;
+  rankColor: string;
+  level: number | null;
+  kills: number;
+  deaths: number;
+  assists: number;
+  kd: number;
+  hsPct: number | null;
+  acs: number | null;
+  damage: number | null;
+  isSelf: boolean;
+}
+
+/** One team column of a match page. */
+export interface MatchTeam {
+  teamId: string;
+  title: string;
+  won: boolean;
+  rounds: number;
+  ally: boolean;
+  players: MatchPlayer[];
+}
+
+/** A finished match, every player of both teams. */
+export interface MatchView {
+  matchId: string;
+  mapId: string;
+  map: string;
+  splash: string;
+  queue: string;
+  mode: string;
+  startedAt: number;
+  outcome: Outcome;
+  score: string;
+  ranked: boolean;
+  teams: MatchTeam[];
+  fetchedAt: number;
 }
 
 /** One row of the Riot ID search. */
@@ -253,4 +334,6 @@ export interface Meta {
   region: string;
   mode: string;
   version: string;
+  /** True when a community-API key is stored (global search is on). */
+  henrikConfigured: boolean;
 }

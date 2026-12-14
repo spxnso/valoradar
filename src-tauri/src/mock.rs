@@ -478,6 +478,15 @@ pub fn publish_profile(shared: &Arc<Shared>) {
         profile.rr = Some(rr);
         profile.rr_delta = history.last().map(|point| point.delta);
         profile.peak_name = peak.name;
+        profile.peak_tier = 22;
+        profile.peak_icon = peak.icon;
+        profile.peak_color = peak.color;
+        let card = mock_card(&assets);
+        profile.card = card.small.clone();
+        profile.card_small = card.small;
+        profile.agents = mock_agents(&agents);
+        profile.maps = mock_maps();
+        profile.weapons = mock_weapons(&assets);
         profile.wins = 87;
         profile.kd = recent.kd();
         profile.win_rate = recent.win_rate();
@@ -887,6 +896,10 @@ pub fn player_profile(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile
         })
         .collect();
 
+    // A stable card from the shipped asset table, so `--mock` screenshots show
+    // real art instead of an empty hero.
+    let card = mock_card(&assets);
+
     let profile = PlayerProfile {
         puuid: puuid.to_string(),
         name: cached.name.clone(),
@@ -917,8 +930,8 @@ pub fn player_profile(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile
         agents: agents_rollup,
         maps: maps_rollup,
         weapons: mock_weapons(&assets),
-        card: String::new(),
-        card_wide: String::new(),
+        card: card.small,
+        card_wide: card.wide,
         peak_tier: rank.peak.max(tier),
         peak_icon: assets.tier(rank.peak.max(tier)).icon,
         peak_color: assets.tier(rank.peak.max(tier)).color,
@@ -929,6 +942,49 @@ pub fn player_profile(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile
     };
     crate::shared::write(&shared.player_profiles).insert(puuid.to_string(), profile.clone());
     Ok(profile)
+}
+
+/// Roll-up the mock profile shows: four agents with believable rates.
+fn mock_agents(agents: &[crate::assets::Agent]) -> Vec<crate::players::AgentStat> {
+    agents
+        .iter()
+        .take(4)
+        .enumerate()
+        .map(|(index, agent)| crate::players::AgentStat {
+            agent_id: agent.uuid.clone(),
+            name: agent.name.clone(),
+            icon: agent.icon.clone(),
+            matches: 6 - index as u32,
+            kd: Some(1.4 - index as f64 * 0.1),
+            win_rate: Some(72.0 - index as f64 * 9.0),
+            hs_pct: Some(28.0 - index as f64),
+        })
+        .collect()
+}
+
+/// Roll-up of the maps the mock account has played.
+fn mock_maps() -> Vec<crate::players::MapStat> {
+    MAPS.iter()
+        .take(4)
+        .enumerate()
+        .map(|(index, (id, name))| crate::players::MapStat {
+            map_id: (*id).to_string(),
+            name: (*name).to_string(),
+            splash: String::new(),
+            matches: 5 - index as u32,
+            win_rate: Some(66.0 - index as f64 * 8.0),
+        })
+        .collect()
+}
+
+/// One deterministic player card, picked from the asset table.
+fn mock_card(assets: &crate::assets::Assets) -> crate::assets::Card {
+    assets
+        .cards
+        .values()
+        .nth(assets.cards.len() / 3)
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// A believable weapon list, drawn from the weapon table the assets carry.
@@ -952,7 +1008,11 @@ fn mock_weapons(assets: &crate::assets::Assets) -> Vec<crate::players::WeaponSta
             name: weapon.name.clone(),
             icon: weapon.icon.clone(),
             kills: 60u32.saturating_sub(index as u32 * 11),
-            share: 100.0 - index as f64 * 15.0,
+            // Share of all weapon kills, so the column reads like the real
+            // roll-up instead of a descending ladder.
+            share: crate::util::round_one(
+                f64::from(60u32.saturating_sub(index as u32 * 11)) * 100.0 / 210.0,
+            ),
         })
         .collect();
     out.sort_by_key(|weapon| std::cmp::Reverse(weapon.kills));

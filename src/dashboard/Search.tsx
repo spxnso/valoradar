@@ -1,23 +1,53 @@
+/**
+ * Riot ID search.
+ *
+ * Two sources, one box:
+ *  * `name#tag` typed in full -> the keyed community API, scoped to a region.
+ *  * anything else -> instant local results (players this app has seen).
+ *
+ * Without a key the box still works, but only over the local directory and it
+ * says so, with the one line that explains how to change that.
+ */
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { RankBadge } from "../components/RankBadge";
 import { searchPlayers } from "../lib/api";
-import { relativeTime, riotId } from "../lib/format";
-import { DASH } from "../lib/format";
-import { useGameData, tierOf } from "../lib/gamedata";
+import { DASH, relativeTime, riotId } from "../lib/format";
+import { tierOf, useGameData } from "../lib/gamedata";
 import type { DirectoryEntry } from "../lib/types";
 
+/** What a search result opens. */
+export type SearchTarget =
+  | { kind: "puuid"; puuid: string }
+  | { kind: "riot-id"; region: string; name: string; tag: string };
+
 interface SearchProps {
-  onSelect: (entry: DirectoryEntry) => void;
+  onSelect: (target: SearchTarget) => void;
+  /** Region used for name#tag lookups. */
+  region: string;
+  onRegionChange: (region: string) => void;
+  regions: { id: string; label: string }[];
+  /** True when a community-API key is stored. */
+  configured: boolean;
 }
 
-/**
- * Riot ID search over the players Valoradar has already seen.
- *
- * Riot has no public name -> PUUID lookup, so the directory is the local cache
- * of everyone met in a lobby. Queries are debounced by 250 ms and cancelled by
- * sequence number, so typing never races an older answer onto the screen.
- */
-export const PlayerSearch = memo(function PlayerSearch({ onSelect }: SearchProps) {
+/** Splits `name#tag` into its two parts, or `null` when there is no tag. */
+export function parseRiotId(raw: string): { name: string; tag: string } | null {
+  const trimmed = raw.trim().replace(/^#/, "");
+  const hash = trimmed.lastIndexOf("#");
+  if (hash <= 0 || hash === trimmed.length - 1) return null;
+  const name = trimmed.slice(0, hash).trim();
+  const tag = trimmed.slice(hash + 1).trim();
+  if (!name || !tag) return null;
+  return { name, tag };
+}
+
+export const PlayerSearch = memo(function PlayerSearch({
+  onSelect,
+  region,
+  onRegionChange,
+  regions,
+  configured,
+}: SearchProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<DirectoryEntry[]>([]);
   const [open, setOpen] = useState(false);
@@ -25,6 +55,8 @@ export const PlayerSearch = memo(function PlayerSearch({ onSelect }: SearchProps
   const sequence = useRef(0);
   const game = useGameData();
 
+  // Only the local directory needs a round trip; a full Riot ID is opened on
+  // submit so one lookup never turns into one request per keystroke.
   const run = useCallback((text: string) => {
     const ticket = ++sequence.current;
     setBusy(true);
@@ -47,13 +79,20 @@ export const PlayerSearch = memo(function PlayerSearch({ onSelect }: SearchProps
   }, [query, run]);
 
   const close = useCallback(() => setOpen(false), []);
+  const riotIdTarget = parseRiotId(query);
+
+  const submit = useCallback(() => {
+    if (!riotIdTarget) return;
+    setOpen(false);
+    onSelect({ kind: "riot-id", region, ...riotIdTarget });
+  }, [riotIdTarget, onSelect, region]);
 
   return (
     <div className="search">
       <input
         className="search__input"
         type="search"
-        placeholder="Search Riot ID"
+        placeholder="Search Riot ID · name#tag"
         value={query}
         spellCheck={false}
         onChange={(event) => {
@@ -62,52 +101,100 @@ export const PlayerSearch = memo(function PlayerSearch({ onSelect }: SearchProps
         }}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(close, 120)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            submit();
+          }
+        }}
         aria-label="Search players by Riot ID"
       />
       {open ? (
-        <ul className="search__results">
-          {busy && results.length === 0 ? (
-            <li className="search__empty">Searching…</li>
-          ) : results.length === 0 ? (
-            <li className="search__empty">
-              {query
-                ? "Nobody seen with that Riot ID yet"
-                : "Players you meet in a lobby land here"}
-            </li>
-          ) : (
-            results.map((entry) => {
-              const tier = tierOf(game, entry.rankTier);
-              return (
-                <li key={entry.puuid}>
-                  <button
-                    className="search__row"
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => {
-                      setOpen(false);
-                      onSelect(entry);
-                    }}
-                  >
-                    <RankBadge
-                      tier={entry.rankTier}
-                      icon={tier?.icon ?? ""}
-                      color={tier?.color ?? "#5A6672"}
-                      name={tier?.name ?? ""}
-                      size={18}
-                    />
-                    <span className="search__name">
-                      {riotId(entry.name, entry.tag)}
-                      {entry.isSelf ? <span className="party party--self">YOU</span> : null}
-                    </span>
-                    <span className="search__meta">
-                      {entry.seenAt ? relativeTime(entry.seenAt) : DASH}
-                    </span>
-                  </button>
-                </li>
-              );
-            })
-          )}
-        </ul>
+        <div className="search__panel">
+          {riotIdTarget ? (
+            <button
+              className="search__submit"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={submit}
+            >
+              <span className="search__submit-label">
+                {riotIdName(riotIdTarget.name, riotIdTarget.tag)}
+              </span>
+              <span className="search__submit-hint">
+                {configured
+                  ? `Look up in ${region.toUpperCase()}`
+                  : "Needs an API key — Settings → Global search"}
+              </span>
+            </button>
+          ) : null}
+          <ul className="search__results">
+            {busy && results.length === 0 ? (
+              <li className="search__empty">Searching…</li>
+            ) : results.length === 0 ? (
+              <li className="search__empty">
+                {riotIdTarget
+                  ? "Not in your local cache — press Enter to look it up."
+                  : query
+                    ? "Nobody seen with that name yet — type name#tag to search anywhere."
+                    : configured
+                      ? "Type name#tag to search any player, or start typing to filter players you met."
+                      : "Type name#tag to search, or filter the players you met."}
+              </li>
+            ) : (
+              results.map((entry) => {
+                const tier = tierOf(game, entry.rankTier);
+                return (
+                  <li key={entry.puuid}>
+                    <button
+                      className="search__row"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        setOpen(false);
+                        onSelect({ kind: "puuid", puuid: entry.puuid });
+                      }}
+                    >
+                      <RankBadge
+                        tier={entry.rankTier}
+                        icon={tier?.icon ?? ""}
+                        color={tier?.color ?? "#5A6672"}
+                        name={tier?.name ?? ""}
+                        size={18}
+                      />
+                      <span className="search__name">
+                        {riotId(entry.name, entry.tag)}
+                        {entry.isSelf ? <span className="party party--self">YOU</span> : null}
+                      </span>
+                      <span className="search__meta">
+                        {entry.seenAt ? relativeTime(entry.seenAt) : DASH}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })
+            )}
+          </ul>
+          {regions.length > 0 ? (
+            <label className="search__region">
+              <span>Region</span>
+              <select
+                value={region}
+                onChange={(event) => onRegionChange(event.target.value)}
+                onMouseDown={(event) => event.stopPropagation()}
+              >
+                {regions.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
 });
+
+function riotIdName(name: string, tag: string): string {
+  return `${name}#${tag}`;
+}

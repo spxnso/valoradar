@@ -253,6 +253,17 @@ select {
   white-space: nowrap;
 }
 
+.vr-title__mode {
+  font-size: var(--vr-text-title);
+  font-weight: 700;
+  letter-spacing: var(--vr-tracking-title);
+  text-transform: uppercase;
+  color: var(--vr-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .vr-title__status {
   margin-left: auto;
   font-size: var(--vr-text-label);
@@ -739,10 +750,12 @@ body {
   grid-row: 1;
 }
 
+/* Two balanced columns: chart beside the trend tiles, then the roll-ups paired
+   with the recent-form list. Every cell is filled, so no row leaves a hole. */
 .overview > .graph-card {
   grid-column: 1;
-  grid-row: 2 / span 2;
-  align-self: stretch;
+  grid-row: 2;
+  align-self: start;
 }
 
 .overview > .trends {
@@ -750,15 +763,30 @@ body {
   grid-row: 2;
 }
 
-.overview > .recent {
+.overview > .agent-roll {
+  grid-column: 1;
+  grid-row: 3;
+}
+
+.overview > .map-roll {
   grid-column: 2;
   grid-row: 3;
-  align-self: stretch;
+}
+
+.overview > .weapon-roll {
+  grid-column: 1;
+  grid-row: 4;
+}
+
+.overview > .recent {
+  grid-column: 2;
+  grid-row: 4;
+  align-self: start;
 }
 
 .overview > .card--wide {
   grid-column: 1 / -1;
-  grid-row: 4;
+  grid-row: 5;
 }
 
 /* --------------------------------------------------------------- panels */
@@ -1333,7 +1361,7 @@ body {
 .table__row {
   display: grid;
   grid-template-columns:
-    54px minmax(0, 1.3fr) minmax(0, 0.9fr) 58px 84px 48px 50px 48px;
+    54px minmax(0, 1.6fr) minmax(120px, 0.7fr) 58px 84px 48px 50px 48px;
   gap: 12px;
   align-items: center;
 }
@@ -1431,7 +1459,7 @@ body {
 .table--compact .table__head,
 .table--compact .table__row {
   grid-template-columns:
-    54px minmax(0, 1.3fr) minmax(104px, 0.9fr) 58px 84px 48px 50px 48px;
+    54px minmax(0, 1.5fr) minmax(120px, 0.7fr) 58px 84px 48px 50px 48px;
 }
 
 /* --------------------------------------------------------------- states */
@@ -1928,6 +1956,9 @@ body {
   .overview > .hero,
   .overview > .trends,
   .overview > .graph-card,
+  .overview > .agent-roll,
+  .overview > .map-roll,
+  .overview > .weapon-roll,
   .overview > .recent,
   .overview > .card--wide {
     grid-column: 1;
@@ -2397,6 +2428,17 @@ body {
   list-style: none;
 }
 
+.map-roll__row--head {
+  height: 20px;
+  border-bottom-color: var(--line);
+  font-family: var(--vr-font);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
 .map-roll__row {
   display: grid;
   grid-template-columns: 54px minmax(0, 1fr) 44px 44px;
@@ -2511,4 +2553,770 @@ body {
   .search {
     flex-basis: 160px;
   }
+}
+
+/* ==================================================== profile & match pages
+ *
+ * Added with the player-card hero, the match page and global search. Every rule
+ * below reuses the client language: flat fills, one 12px chamfer, hairline
+ * rules, tabular numerals, red only for state.
+ */
+
+/* --------------------------------------------------------- player hero */
+
+.hero--card {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  min-height: 168px;
+  overflow: hidden;
+}
+
+/* The wide player-card art is the backdrop. Dimming it flat (no scrim, no
+   gradient) keeps the identity at full contrast on every card. */
+.hero__art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 28%;
+  opacity: 0.34;
+  filter: saturate(0.8) brightness(0.8);
+  pointer-events: none;
+}
+
+.hero__body {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex: 1;
+  min-width: 0;
+  padding: 20px 22px;
+}
+
+.hero__avatar {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.hero__avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hero__avatar-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-left: 2px solid var(--vr-red);
+  background: var(--panel-2);
+  font-family: var(--vr-font);
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.hero__note {
+  margin: 8px 0 0;
+  font-family: var(--vr-font);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.hero--card .hero__stats {
+  grid-template-columns: repeat(3, minmax(56px, auto));
+  gap: 18px;
+}
+
+/* Current and peak rating: two equal cells, nothing shifts when a value
+   arrives because the icon plate and the text block are fixed footprints. */
+.rating {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  border-left: 1px solid var(--line);
+  background: rgba(8, 16, 24, 0.55);
+}
+
+.rating__cell {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: center;
+  align-items: center;
+  gap: 6px 10px;
+  width: 158px;
+  padding: 16px;
+}
+
+.rating__cell--peak {
+  border-left: 1px solid var(--line);
+}
+
+.rating__label {
+  grid-column: 1 / -1;
+  font-family: var(--vr-font);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.rating__main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.rating__tier {
+  font-family: var(--vr-font);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rating__value {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  font-family: var(--vr-font);
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.rating__value--muted {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+
+.rating__unit {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+
+.rating__delta {
+  margin-left: 2px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* --------------------------------------------------------- profile grid */
+
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--vr-dash-gap);
+  align-items: start;
+}
+
+.profile-grid > .graph-card {
+  grid-column: 1 / -1;
+}
+
+.player-page__error-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.player-page__region {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--vr-font);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.player-page__region select {
+  height: 28px;
+  padding: 0 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* --------------------------------------------------------- weapon roll */
+
+.weapon-roll__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weapon-roll__row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 38px 44px;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.weapon-roll__row:last-child {
+  border-bottom: 0;
+}
+
+/* Legend row: the same grid, one size down, so the columns are named. */
+.weapon-roll__row--head {
+  height: 20px;
+  border-bottom-color: var(--line);
+  font-family: var(--vr-font);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.weapon-roll__icon {
+  width: 30px;
+  height: 22px;
+  object-fit: contain;
+  filter: brightness(1.15);
+}
+
+.weapon-roll__icon--empty {
+  border-left: 2px solid var(--line-strong);
+  background: var(--panel-2);
+  opacity: 0.5;
+}
+
+.weapon-roll__name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.weapon-roll__share {
+  font-family: var(--vr-font-numeric);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--muted);
+}
+
+/* ----------------------------------------------------------- match page */
+
+.match-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vr-dash-gap);
+}
+
+.match-page__back {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+.match-hero {
+  display: flex;
+  align-items: stretch;
+  padding: 0;
+  overflow: hidden;
+  min-height: 118px;
+}
+
+.match-hero__art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 45%;
+  opacity: 0.3;
+  filter: saturate(0.75) brightness(0.78);
+  pointer-events: none;
+}
+
+.match-hero__body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 20px 22px;
+}
+
+.match-hero__map {
+  margin: 0;
+  font-family: var(--vr-font);
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.02;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.match-hero__meta {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 9px 0 0;
+  font-family: var(--vr-font);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.match-hero__score {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  min-width: 148px;
+  padding: 20px 22px;
+  border-left: 1px solid var(--line);
+  background: rgba(8, 16, 24, 0.55);
+}
+
+.match-hero__outcome {
+  font-family: var(--vr-font);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--loss);
+}
+
+.match-hero__outcome--win {
+  color: var(--win);
+}
+
+.match-hero__outcome--none {
+  color: var(--muted);
+}
+
+.match-hero__value {
+  font-family: var(--vr-font);
+  font-size: 30px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.match-teams {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--vr-dash-gap);
+  align-items: start;
+}
+
+/* Teams reuse the card chrome: outer hairline plate, inner fill, one chamfer. */
+.mteam {
+  position: relative;
+  min-width: 0;
+  background: var(--vr-line);
+  clip-path: var(--vr-clip-card);
+}
+
+.mteam::before {
+  content: "";
+  position: absolute;
+  inset: var(--vr-hairline);
+  background: var(--panel);
+  clip-path: var(--vr-clip-card-inner);
+}
+
+.mteam > * {
+  position: relative;
+}
+
+.mteam__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mteam__title {
+  margin: 0;
+  font-family: var(--vr-font);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mteam--ally .mteam__title {
+  color: var(--text);
+}
+
+.mteam:not(.mteam--ally) .mteam__title {
+  color: var(--vr-red);
+}
+
+.mteam__score {
+  font-family: var(--vr-font);
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.mteam__score--won {
+  color: var(--win);
+}
+
+.mteam__won {
+  margin-left: 6px;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+}
+
+.mteam__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One row per player: icon, identity, rank, level, K/D/A, K/D, HS%, ACS, dmg. */
+.mline {
+  display: grid;
+  grid-template-columns:
+    24px minmax(0, 1fr) 22px 26px 52px 40px 40px 40px 46px;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--vr-line-soft);
+  font-size: 12px;
+}
+
+.mline:last-child {
+  border-bottom: 0;
+}
+
+.mline--head {
+  height: 22px;
+  font-family: var(--vr-font);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.mline--head span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mline--self {
+  background: var(--vr-surface-self);
+  box-shadow: inset 2px 0 0 var(--vr-red);
+}
+
+.mline[role="button"] {
+  cursor: pointer;
+}
+
+.mline[role="button"]:hover {
+  background: var(--vr-surface-hover);
+}
+
+.mline__identity {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.mline__name {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+
+.mline__agent {
+  font-family: var(--vr-font);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mline__rank {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Totals sit on their own rule: the same grid, one size down, so the columns
+   still line up with the players above. */
+.mline--total {
+  height: 28px;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  background: rgba(8, 16, 24, 0.55);
+  font-family: var(--vr-font);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.mline--total .num {
+  color: var(--text);
+}
+
+/* ------------------------------------------------------------- search */
+
+.search__panel {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+}
+
+.search__panel .search__results {
+  position: static;
+  width: auto;
+  border: 0;
+  max-height: 248px;
+}
+
+.search__submit {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 10px;
+  background: rgba(255, 70, 85, 0.09);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  cursor: pointer;
+}
+
+.search__submit:hover {
+  background: rgba(255, 70, 85, 0.16);
+}
+
+.search__submit-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.search__submit-hint {
+  font-family: var(--vr-font);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.search__region {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--line);
+  font-family: var(--vr-font);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.search__region select {
+  height: 24px;
+  padding: 0 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* -------------------------------------------------------- open rows */
+
+.table__row--open {
+  cursor: pointer;
+}
+
+.table__row--open:hover {
+  background: var(--vr-surface-hover);
+}
+
+/* --------------------------------------------------------- responsive */
+
+@media (max-width: 1180px) {
+  .mline {
+    grid-template-columns: 24px minmax(0, 1fr) 22px 26px 52px 40px 40px 40px;
+  }
+
+  .mline > :last-child {
+    display: none;
+  }
+}
+
+@media (max-width: 1080px) {
+  .profile-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .hero__body {
+    flex-wrap: wrap;
+  }
+
+  .hero--card .hero__stats {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+@media (max-width: 900px) {
+  .match-teams {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero--card {
+    flex-direction: column;
+  }
+
+  .rating {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .rating__cell {
+    width: auto;
+    flex: 1;
+  }
+}
+
+@media (max-width: 720px) {
+  .profile-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .search__panel {
+    width: 264px;
+  }
+}
+/* ============================================= table without the RR column
+ *
+ * Community profiles carry no per-match RR, so the column is dropped instead of
+ * showing a stack of dashes. Declared last so it wins over both table variants.
+ */
+
+.table--no-rr .table__head,
+.table--no-rr .table__row {
+  grid-template-columns:
+    54px minmax(0, 1.6fr) minmax(120px, 0.7fr) 58px 84px 48px 50px;
+}
+
+.table--compact.table--no-rr .table__head,
+.table--compact.table--no-rr .table__row {
+  grid-template-columns:
+    54px minmax(0, 1.5fr) minmax(120px, 0.7fr) 58px 84px 48px 50px;
+}
+
+/* An empty chart is a line of copy, not a 200px placeholder box. */
+.graph-empty {
+  margin: 0;
+  max-width: 58ch;
+  font-size: var(--vr-text-ui-sm);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* Avatar fallback: initials on the same plate the art would fill. */
+.hero__avatar {
+  position: relative;
+}
+
+.hero__avatar-fallback {
+  border: 0;
+  background: var(--panel-2);
+  color: var(--vr-ink);
+  font-size: 24px;
+  letter-spacing: 0.06em;
+}
+
+.hero__avatar-fallback::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 10px;
+  height: 3px;
+  background: var(--vr-red);
 }

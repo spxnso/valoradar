@@ -5,7 +5,6 @@ import { Sparkline } from "../components/Sparkline";
 import { mapArt, mapLabel, useGameData } from "../lib/gamedata";
 import type { GameData } from "../lib/types";
 import {
-  count,
   DASH,
   deltaLabel,
   matchDate,
@@ -15,113 +14,15 @@ import {
   relativeTime,
 } from "../lib/format";
 import type {
+  AgentStat,
   MapStat,
   MatchRow,
   ModeInfo,
   PlayerView,
   Profile,
   RrPoint,
+  WeaponStat,
 } from "../lib/types";
-
-/* ------------------------------------------------------------------ hero */
-
-interface HeroProps {
-  profile: Profile;
-  name: string;
-  region: string;
-  fallbackName: string;
-  /** Level from the live roster, used when `/mmr` omits `AccountLevel`. */
-  rosterLevel?: number | null;
-}
-
-/** Own profile hero: large badge, Riot ID, RR, peak and the last-games form. */
-export const HeroCard = memo(function HeroCard({
-  profile,
-  name,
-  region,
-  fallbackName,
-  rosterLevel = null,
-}: HeroProps) {
-  const hasProfile = Boolean(profile.puuid);
-  const display = hasProfile ? name : fallbackName || "Not signed in";
-  const rank = profile.rankName || "Unranked";
-
-  return (
-    <section className="card hero">
-      <div className="hero__badge">
-        <RankBadge
-          tier={profile.rankTier}
-          icon={profile.rankIcon}
-          color={profile.rankColor}
-          name={rank}
-          size={78}
-        />
-      </div>
-      <div className="hero__identity">
-        <p className="eyebrow">{region.toUpperCase()} · VALORANT</p>
-        <h1 className="hero__name" title={display}>
-          {display}
-        </h1>
-        <p className="hero__meta">
-          <span>LEVEL {count(profile.level ?? rosterLevel)}</span>
-          <span className="dot-sep" />
-          <span>PEAK {profile.peakName || DASH}</span>
-          <span className="dot-sep" />
-          <span>{profile.wins || 0} WINS THIS ACT</span>
-        </p>
-        <div className="hero__rr">
-          <span
-            className="hero__rank-label"
-            style={{ color: profile.rankColor || "var(--vr-ink)" }}
-          >
-            {rank}
-          </span>
-          <span className="hero__rr-value">
-            {profile.rr === null ? DASH : profile.rr}
-            {profile.rr === null ? null : (
-              <span className="hero__rr-unit">RR</span>
-            )}
-          </span>
-          {profile.rrDelta ? (
-            <span
-              className={
-                profile.rrDelta > 0
-                  ? "hero__delta delta-up"
-                  : "hero__delta delta-down"
-              }
-            >
-              {deltaLabel(profile.rrDelta)}
-            </span>
-          ) : null}
-        </div>
-      </div>
-      <dl className="hero__stats">
-        <div>
-          <dt>K/D</dt>
-          <dd>{ratio(profile.kd)}</dd>
-        </div>
-        <div>
-          <dt>Headshots</dt>
-          <dd>{percent(profile.hsPct)}</dd>
-        </div>
-        <div>
-          <dt>Win rate</dt>
-          <dd>{percent(profile.winRate)}</dd>
-        </div>
-        <div title="Matches listed on this page">
-          <dt>History</dt>
-          <dd>{profile.matches.length || 0}</dd>
-        </div>
-      </dl>
-      {profile.refreshing ? <span className="hero__hint">Refreshing…</span> : null}
-      {hasProfile && profile.updatedAt ? (
-        <span className="hero__stamp">
-          Updated {relativeTime(profile.updatedAt)}
-        </span>
-      ) : null}
-    </section>
-  );
-});
 
 /* ------------------------------------------------------------- trends */
 
@@ -391,16 +292,25 @@ export const RecentForm = memo(function RecentForm({
 interface MatchTableProps {
   matches: MatchRow[];
   compact?: boolean;
+  /** Opens the match page. Omitted for sources with no local detail. */
+  onOpen?: (matchId: string) => void;
+  /** Community data carries no RR deltas: the column is dropped, not dashed. */
+  showRr?: boolean;
 }
 
 /** Dense match table: one line per game, columns fixed so scans are vertical. */
 export const MatchTable = memo(function MatchTable({
   matches,
   compact = false,
+  onOpen,
+  showRr = true,
 }: MatchTableProps) {
   const data = useGameData();
+  const className = [compact ? "table table--compact" : "table", showRr ? "" : "table--no-rr"]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <div className={compact ? "table table--compact" : "table"}>
+    <div className={className}>
       <div className="table__head" aria-hidden="true">
         <span>Result</span>
         <span>Map</span>
@@ -409,18 +319,31 @@ export const MatchTable = memo(function MatchTable({
         <span className="num col-kda">K/D/A</span>
         <span className="num">K/D</span>
         <span className="num col-hs">HS%</span>
-        <span className="num">RR</span>
+        {showRr ? <span className="num">RR</span> : null}
       </div>
       <ul className="table__body">
         {matches.map((match) => (
           <li
             key={match.matchId}
             className={
-              match.outcome === "win"
+              (match.outcome === "win"
                 ? "table__row table__row--win"
                 : match.outcome === "loss"
                   ? "table__row table__row--loss"
-                  : "table__row"
+                  : "table__row") + (onOpen ? " table__row--open" : "")
+            }
+            role={onOpen ? "button" : undefined}
+            tabIndex={onOpen ? 0 : undefined}
+            onClick={onOpen ? () => onOpen(match.matchId) : undefined}
+            onKeyDown={
+              onOpen
+                ? (event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      onOpen(match.matchId);
+                    }
+                  }
+                : undefined
             }
           >
             <span className="outcome-cell">
@@ -443,17 +366,19 @@ export const MatchTable = memo(function MatchTable({
             </span>
             <span className="num">{ratio(match.kd)}</span>
             <span className="num col-hs">{percent(match.hsPct)}</span>
-            <span
-              className={
-                match.rrDelta === null
-                  ? "num table__rr"
-                  : match.rrDelta >= 0
-                    ? "num table__rr delta-up"
-                    : "num table__rr delta-down"
-              }
-            >
-              {match.rrDelta === null ? DASH : deltaLabel(match.rrDelta)}
-            </span>
+            {showRr ? (
+              <span
+                className={
+                  match.rrDelta === null
+                    ? "num table__rr"
+                    : match.rrDelta >= 0
+                      ? "num table__rr delta-up"
+                      : "num table__rr delta-down"
+                }
+              >
+                {match.rrDelta === null ? DASH : deltaLabel(match.rrDelta)}
+              </span>
+            ) : null}
           </li>
         ))}
       </ul>
@@ -536,7 +461,10 @@ interface AgentRow {
  * Per-agent breakdown for the loaded history, sorted by games played. Built in
  * one pass over the same match rows the table renders.
  */
-export const AgentRoll = memo(function AgentRoll({ matches }: SummaryProps) {
+export const AgentRoll = memo(function AgentRoll({
+  matches,
+  agents,
+}: SummaryProps & { agents?: AgentStat[] }) {
   const rows = new Map<string, AgentRow>();
   for (const match of matches) {
     const key = match.agent || "Unknown";
@@ -555,12 +483,25 @@ export const AgentRoll = memo(function AgentRoll({ matches }: SummaryProps) {
     if (!current.icon && match.agentIcon) current.icon = match.agentIcon;
     rows.set(key, current);
   }
-  const list = [...rows.values()]
-    .map((row) => ({
-      ...row,
-      kd: row.games > 0 ? row.kd / row.games : 0,
-      hs: row.games > 0 ? row.hs / row.games : 0,
-    }))
+  // Rust computes the roll-up over the whole stored history, which is richer
+  // than the rows on screen; the local pass is the fallback for a profile from
+  // the community API (no stored matches behind it).
+  const fromHistory = (agents ?? []).map((entry) => ({
+    agent: entry.name || "Unknown",
+    icon: entry.icon,
+    games: entry.matches,
+    wins: Math.round((((entry.winRate ?? 0) / 100) * entry.matches) | 0),
+    kd: entry.kd ?? 0,
+    hs: entry.hsPct ?? 0,
+  }));
+  const list = (fromHistory.length > 0
+    ? fromHistory
+    : [...rows.values()].map((row) => ({
+        ...row,
+        kd: row.games > 0 ? row.kd / row.games : 0,
+        hs: row.games > 0 ? row.hs / row.games : 0,
+      }))
+  )
     .sort((a, b) => b.games - a.games || a.agent.localeCompare(b.agent))
     .slice(0, 6);
 
@@ -824,6 +765,12 @@ export const MapRoll = memo(function MapRoll({ maps, title = "Maps" }: MapRollPr
   return (
     <section className="card map-roll">
       <h2 className="card-title">{title}</h2>
+      <div className="map-roll__row map-roll__row--head" aria-hidden="true">
+        <span />
+        <span>Map</span>
+        <span className="num">Games</span>
+        <span className="num">Win%</span>
+      </div>
       <ul className="map-roll__list">
         {maps.slice(0, 6).map((map) => {
           const art = mapArt(data, map.mapId, map.splash);
@@ -852,6 +799,63 @@ export const MapRoll = memo(function MapRoll({ maps, title = "Maps" }: MapRollPr
             </li>
           );
         })}
+      </ul>
+    </section>
+  );
+});
+
+/* ---------------------------------------------------------- weapon roll-up */
+
+interface WeaponRollProps {
+  weapons: WeaponStat[];
+}
+
+/** Deadliest weapons: icon, name, kills and the share of all kills. */
+export const WeaponRoll = memo(function WeaponRoll({ weapons }: WeaponRollProps) {
+  if (weapons.length === 0) {
+    return (
+      <section className="card weapon-roll">
+        <h2 className="card-title">Weapons</h2>
+        <EmptyState
+          title="No weapon data"
+          detail="Kills per weapon come from the round-by-round match payload."
+        />
+      </section>
+    );
+  }
+  return (
+    <section className="card weapon-roll">
+      <h2 className="card-title">Weapons</h2>
+      <div className="weapon-roll__row weapon-roll__row--head" aria-hidden="true">
+        <span />
+        <span>Weapon</span>
+        <span className="num">Kills</span>
+        <span className="num">Share</span>
+      </div>
+      <ul className="weapon-roll__list">
+        {weapons.slice(0, 5).map((weapon) => (
+          <li key={weapon.weaponId} className="weapon-roll__row">
+            {weapon.icon ? (
+              <img
+                className="weapon-roll__icon"
+                src={weapon.icon}
+                alt=""
+                width={44}
+                height={20}
+                loading="lazy"
+                decoding="async"
+                onError={(event) => {
+                  event.currentTarget.style.visibility = "hidden";
+                }}
+              />
+            ) : (
+              <span className="weapon-roll__icon weapon-roll__icon--empty" />
+            )}
+            <span className="weapon-roll__name">{weapon.name}</span>
+            <span className="num">{weapon.kills}</span>
+            <span className="num weapon-roll__share">{percent(weapon.share)}</span>
+          </li>
+        ))}
       </ul>
     </section>
   );

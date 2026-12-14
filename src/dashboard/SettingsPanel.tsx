@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useState } from "react";
+import { setApiKey } from "../lib/api";
 import { hotkeyLabel, hotkeyName } from "../lib/hotkey";
 import type { Diagnostics, Meta, Settings } from "../lib/types";
 
@@ -39,6 +40,36 @@ export const SettingsPanel = memo(function SettingsPanel({
   diagnostics,
 }: SettingsPanelProps) {
   const [capturing, setCapturing] = useState(false);
+  const [keyInput, setKeyInput] = useState("");
+  const [keyState, setKeyState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+
+  // The key is write-only from the UI's point of view: Rust never returns it, so
+  // the field starts empty and only ever carries what the user just typed.
+  const saveApiKey = useCallback(() => {
+    const key = keyInput.trim();
+    if (key.length === 0) return;
+    setKeyState("saving");
+    setApiKey(key).then(
+      () => {
+        setKeyState("saved");
+        setKeyInput("");
+        onRefresh();
+      },
+      () => setKeyState("error"),
+    );
+  }, [keyInput, onRefresh]);
+
+  const clearApiKey = useCallback(() => {
+    setKeyState("saving");
+    setApiKey("").then(
+      () => {
+        setKeyState("saved");
+        setKeyInput("");
+        onRefresh();
+      },
+      () => setKeyState("error"),
+    );
+  }, [onRefresh]);
 
   // Rebinding grabs one physical key from the dashboard only; nothing is
   // registered system-wide and nothing is ever sent to the game.
@@ -141,6 +172,67 @@ export const SettingsPanel = memo(function SettingsPanel({
               </span>
             </span>
           </label>
+        </section>
+
+        <section className="card settings__section">
+          <h2 className="card-title">Global search</h2>
+          <p className="settings__copy">
+            Searching any player by Riot ID uses the community HenrikDev API, which
+            needs a free personal key. Without one, search only covers players
+            already in your local cache.
+          </p>
+          <label className="field">
+            <span className="field-label">HenrikDev API key</span>
+            <input
+              className="field-input"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={meta?.henrikConfigured ? "key saved" : "paste your key"}
+              value={keyInput}
+              onChange={(event) => {
+                setKeyInput(event.target.value);
+                setKeyState("idle");
+              }}
+            />
+            <span className="field-hint">
+              Get it from the HenrikDev Discord (api.henrikdev.xyz). It is stored in
+              <code> henrik.json</code> in the app data folder, only ever sent to
+              that API, and never shown again after saving.
+            </span>
+          </label>
+          <div className="settings__actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={keyState === "saving" || keyInput.trim().length === 0}
+              onClick={saveApiKey}
+            >
+              {keyState === "saving" ? "Saving…" : "Save key"}
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              disabled={keyState === "saving" || !meta?.henrikConfigured}
+              onClick={clearApiKey}
+            >
+              Clear
+            </button>
+            <span className="field-hint">
+              {keyState === "error"
+                ? "Couldn't save the key — try again."
+                : keyState === "saved"
+                  ? "Key saved. Global search is live."
+                  : meta?.henrikConfigured
+                    ? "Key configured."
+                    : "No key configured."}
+            </span>
+          </div>
+          <p className="settings__copy settings__copy--muted">
+            Lookups are region-scoped: Riot IDs are not unique across regions, so a
+            player found in EU may not exist in NA. You can switch region from the
+            profile page.
+          </p>
         </section>
 
         <section className="card settings__section settings__about">

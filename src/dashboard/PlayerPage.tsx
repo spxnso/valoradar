@@ -1,49 +1,96 @@
-import { useEffect, useState } from "react";
-import { AgentIcon } from "../components/AgentIcon";
-import { RankBadge } from "../components/RankBadge";
-import { getPlayerProfile } from "../lib/api";
-import {
-  count,
-  DASH,
-  deltaLabel,
-  percent,
-  ratio,
-  relativeTime,
-} from "../lib/format";
+/**
+ * Player page: the own profile, a player met in a lobby, or anyone found by
+ * Riot ID. All three render the same hero, roll-ups and match list.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { getPlayerProfile, lookupPlayer } from "../lib/api";
 import type { PlayerProfile } from "../lib/types";
-import { EmptyState, MapRoll, MatchTable, RrChart, StatusBanner } from "./panels";
+import { ProfileHero, playerHero } from "./hero";
+import {
+  AgentRoll,
+  EmptyState,
+  MapRoll,
+  MatchTable,
+  RrChart,
+  StatusBanner,
+  WeaponRoll,
+} from "./panels";
+
+/** What the page should load. */
+export type PlayerTarget =
+  | { kind: "puuid"; puuid: string }
+  | { kind: "riot-id"; region: string; name: string; tag: string };
 
 interface PlayerPageProps {
-  puuid: string;
+  target: PlayerTarget;
   /** Riot ID shown while the page loads (the roster already knows it). */
   fallbackName?: string;
   onBack: () => void;
+  onOpenMatch: (matchId: string) => void;
+  /** Lets the page switch region when a Riot ID lives elsewhere. */
+  region?: string;
+  onRegionChange?: (region: string) => void;
+  regions?: { id: string; label: string }[];
+}
+
+/** Human explanation per provider failure code. */
+function failureText(code: string, region: string): string {
+  const trimmed = code.replace(/^.*?:\s*/, "").trim();
+  switch (trimmed) {
+    case "no-key":
+      return "Global search needs a free API key. Add one in Settings to look up any Riot ID.";
+    case "not-found":
+      return `No account with that Riot ID in ${region.toUpperCase()}. Riot IDs are not unique across regions — try another one here.`;
+    case "bad-key":
+      return "The community API rejected the stored key. Replace it in Settings.";
+    case "rate-limited":
+      return "The community API rate limit is reached. Wait a few seconds and try again.";
+    case "no-riot-id":
+      return "Type a Riot ID as name#tag to search.";
+    case "no-session":
+      return "Sign in to the Riot client to read your own profile.";
+    default:
+      return `${trimmed} — Riot may not expose data for this player.`;
+  }
 }
 
 /**
- * Another player's page — reached from a row in the current match or from the
- * Riot ID search. It reads the same endpoints as the own profile (`pd/mmr`,
- * `competitiveupdates`, `match-history` + `match-details`), so a player with no
- * public data degrades to dashes instead of an error screen.
+ * Loads one profile. A local player is read through the game API (no key), a
+ * searched one through the keyed API; both land in the same `PlayerProfile`.
  */
-export function PlayerPage({ puuid, fallbackName, onBack }: PlayerPageProps) {
+async function loadProfile(target: PlayerTarget): Promise<PlayerProfile> {
+  if (target.kind === "puuid") {
+    return getPlayerProfile(target.puuid);
+  }
+  return lookupPlayer(target.region, target.name, target.tag);
+}
+
+export function PlayerPage({
+  target,
+  fallbackName,
+  onBack,
+  onOpenMatch,
+  region,
+  onRegionChange,
+  regions = [],
+}: PlayerPageProps) {
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
 
+  const key = JSON.stringify(target);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
-    getPlayerProfile(puuid)
+    loadProfile(target)
       .then((next) => {
-        if (cancelled) return;
-        setProfile(next);
+        if (!cancelled) setProfile(next);
       })
       .catch((cause: unknown) => {
-        if (cancelled) return;
-        setError(String(cause));
+        if (!cancelled) setError(String(cause));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -51,11 +98,13 @@ export function PlayerPage({ puuid, fallbackName, onBack }: PlayerPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [puuid, attempt]);
+    // `key` carries every field of the target.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, attempt]);
 
-  const name = profile?.name
-    ? `${profile.name}${profile.tag ? `#${profile.tag}` : ""}`
-    : fallbackName || "Player";
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const searched = target.kind === "riot-id";
+  const activeRegion = region ?? (searched ? target.region : "");
 
   return (
     <div className="player-page">
@@ -66,13 +115,38 @@ export function PlayerPage({ puuid, fallbackName, onBack }: PlayerPageProps) {
       {error ? (
         <div className="player-page__error">
           <StatusBanner
-            tone="warn"
-            title="Could not load this profile"
-            detail={`${error} — Riot may not expose data for this player.`}
+            tone={error.includes("no-key") ? "info" : "warn"}
+            title={
+              error.includes("no-key")
+                ? "Global search is off"
+                : error.includes("not-found")
+                  ? "Account not found"
+                  : "Could not load this profile"
+            }
+            detail={failureText(error, activeRegion || "this region")}
           />
-          <button className="button" onClick={() => setAttempt((value) => value + 1)}>
-            Try again
-          </button>
+          <div className="player-page__error-actions">
+            <button className="button" onClick={retry}>
+              Try again
+            </button>
+            {searched && regions.length > 0 && onRegionChange ? (
+              <label className="player-page__region">
+                <span>Region</span>
+                <select
+                  value={target.region}
+                  onChange={(event) =>
+                    onRegionChange(event.target.value)
+                  }
+                >
+                  {regions.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -85,161 +159,72 @@ export function PlayerPage({ puuid, fallbackName, onBack }: PlayerPageProps) {
 
       {profile ? (
         <>
-          <section className="card hero hero--player">
-            <div className="hero__badge">
-              <RankBadge
-                tier={profile.rankTier}
-                icon={profile.rankIcon}
-                color={profile.rankColor}
-                name={profile.rankName || "Unranked"}
-                size={78}
-              />
-            </div>
-            <div className="hero__identity">
-              <p className="eyebrow">
-                {profile.isSelf
-                  ? "YOUR PROFILE"
-                  : `PLAYER · ${profile.sample} MATCHES LOADED`}
-              </p>
-              <h1 className="hero__name" title={name}>
-                {name}
-              </h1>
-              <p className="hero__meta">
-                <span>LEVEL {count(profile.level)}</span>
-                <span className="dot-sep" />
-                <span>PEAK {profile.peakName || DASH}</span>
-                <span className="dot-sep" />
-                <span>{profile.wins || 0} WINS THIS ACT</span>
-              </p>
-              <div className="hero__rr">
-                <span
-                  className="hero__rank-label"
-                  style={{ color: profile.rankColor || "var(--vr-ink)" }}
-                >
-                  {profile.rankName || "Unranked"}
-                </span>
-                <span className="hero__rr-value">
-                  {profile.rr === null ? DASH : profile.rr}
-                  {profile.rr === null ? null : (
-                    <span className="hero__rr-unit">RR</span>
-                  )}
-                </span>
-                {profile.rrDelta ? (
-                  <span
-                    className={
-                      profile.rrDelta > 0
-                        ? "hero__delta delta-up"
-                        : "hero__delta delta-down"
-                    }
-                  >
-                    {deltaLabel(profile.rrDelta)}
-                  </span>
-                ) : null}
-              </div>
-            </div>
-            <dl className="hero__stats">
-              <div>
-                <dt>K/D</dt>
-                <dd>{ratio(profile.kd)}</dd>
-              </div>
-              <div>
-                <dt>Headshots</dt>
-                <dd>{percent(profile.hsPct)}</dd>
-              </div>
-              <div>
-                <dt>Win rate</dt>
-                <dd>{percent(profile.winRate)}</dd>
-              </div>
-              <div>
-                <dt>Matches</dt>
-                <dd>{profile.sample || 0}</dd>
-              </div>
-            </dl>
-            <span className="hero__stamp">
-              Updated {relativeTime(profile.updatedAt) || "just now"}
-            </span>
-          </section>
+          <ProfileHero
+            model={playerHero(profile)}
+            note={
+              profile.source === "community"
+                ? "Read from the community stats API — ranks and matches Riot does not expose locally."
+                : undefined
+            }
+          />
 
-          <section className="card graph-card">
-            <div className="card-head">
-              <h2 className="card-title">Ranked rating</h2>
-              <span className="card-hint">
-                {profile.rankTier === 0
-                  ? "unranked this act"
-                  : profile.rrHistory.length > 0
-                    ? `last ${profile.rrHistory.length} ranked games`
-                    : "no ranked games loaded"}
-              </span>
-            </div>
-            {profile.rankTier === 0 ? (
-              // A ladder line for an account without a rank is fiction; say so
-              // instead of drawing the mock/partial history.
-              <EmptyState
-                title="No ranked games yet"
-                detail="Placement matches or a first rank unlock this graph."
-              />
-            ) : (
-              <RrChart
-                points={profile.rrHistory}
-                color={profile.rankColor}
-                hint={profile.peakName ? `Peak ${profile.peakName}` : undefined}
-              />
-            )}
-          </section>
-
-          <div className="player-page__grid">
-            <section className="card">
+          <div className="profile-grid">
+            <section className="card graph-card">
               <div className="card-head">
-                <h2 className="card-title">Most played agents</h2>
-                <span className="card-hint">{profile.agents.length} agents</span>
+                <h2 className="card-title">Ranked rating</h2>
+                <span className="card-hint">
+                  {profile.rrHistory.length > 0
+                    ? `last ${profile.rrHistory.length} ranked games`
+                    : profile.source === "community"
+                      ? "not provided by the community API"
+                      : "no data"}
+                </span>
               </div>
-              {profile.agents.length === 0 ? (
-                <EmptyState
-                  title="No agent data"
-                  detail="Their match history is hidden or too new for Riot to report."
-                />
+              {profile.rrHistory.length > 0 ? (
+                <RrChart points={profile.rrHistory} color={profile.rankColor} />
               ) : (
-                <ul className="agent-roll__list">
-                  {profile.agents.map((agent) => (
-                    <li key={agent.agentId || agent.name} className="agent-roll__row">
-                      <AgentIcon icon={agent.icon} name={agent.name} size={22} />
-                      <span className="agent-roll__name">{agent.name || DASH}</span>
-                      <span className="num">{agent.matches}</span>
-                      <span className="num">{percent(agent.winRate)}</span>
-                      <span className="num">{ratio(agent.kd)}</span>
-                    </li>
-                  ))}
-                </ul>
+                <p className="graph-empty">
+                  {profile.source === "community"
+                    ? "The community API reports the current and peak rank only, so there is no per-game curve to plot."
+                    : "Ranked games plotted over time appear here once this player's competitive history is available."}
+                </p>
               )}
             </section>
-
-            <MapRoll maps={profile.maps} title="Recent maps" />
+            <AgentRoll matches={profile.recentMatches} agents={profile.agents} />
+            <MapRoll maps={profile.maps} title="Top maps" />
+            <WeaponRoll weapons={profile.weapons} />
           </div>
 
-          <section className="card">
+          <section className="card card--wide">
             <div className="card-head">
               <h2 className="card-title">Match history</h2>
               <span className="card-hint">
                 {profile.recentMatches.length} matches
+                {profile.source === "community" ? " · community data" : ""}
               </span>
             </div>
             {profile.recentMatches.length === 0 ? (
               <EmptyState
-                title="No matches found"
-                detail="Riot reports match history for this player as empty — that is common for new or private accounts."
+                title={profile.source === "community" ? "No stored matches" : "No matches yet"}
+                detail={
+                  profile.source === "community"
+                    ? "The community API has no stored matches for this account."
+                    : "Play any mode and the result shows up here."
+                }
               />
             ) : (
-              <MatchTable matches={profile.recentMatches} />
+              <MatchTable
+                matches={profile.recentMatches}
+                onOpen={profile.source === "riot" ? onOpenMatch : undefined}
+                showRr={profile.source !== "community"}
+              />
             )}
           </section>
         </>
       ) : null}
 
-      {!loading && !profile && !error ? (
-        <EmptyState
-          title="No public data"
-          detail="This player has no ranked or match history Riot exposes to third parties."
-        />
+      {!profile && !error && !loading ? (
+        <EmptyState title="Nothing to show" detail={fallbackName ?? "No profile loaded."} />
       ) : null}
     </div>
   );

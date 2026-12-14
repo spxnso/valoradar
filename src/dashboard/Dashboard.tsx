@@ -10,11 +10,12 @@ import { riotId } from "../lib/format";
 import { useGameData } from "../lib/gamedata";
 import { profileStore, useProfile, useSnapshot } from "../lib/store";
 import type { Diagnostics, DirectoryEntry, Meta, Settings } from "../lib/types";
+import { ProfileHero, profileHero } from "./hero";
+import { MatchPage } from "./MatchPage";
 import { Onboarding } from "./Onboarding";
 import {
   AgentRoll,
   EmptyState,
-  HeroCard,
   LiveRoster,
   MapRoll,
   MatchSummary,
@@ -24,9 +25,10 @@ import {
   RrGraph,
   StatusBanner,
   TrendTiles,
+  WeaponRoll,
 } from "./panels";
-import { PlayerPage } from "./PlayerPage";
-import { PlayerSearch } from "./Search";
+import { PlayerPage, type PlayerTarget } from "./PlayerPage";
+import { PlayerSearch, type SearchTarget } from "./Search";
 import { DiagnosticsBar, SettingsPanel } from "./SettingsPanel";
 
 type Tab = "overview" | "matches" | "live" | "settings";
@@ -38,10 +40,14 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "settings", label: "Settings" },
 ];
 
-/** Which page the main window shows: a tab, or one player's profile. */
+/**
+ * Which page the main window shows: a tab, one player's profile (local or
+ * searched), or one finished match.
+ */
 type View =
   | { kind: "tabs"; tab: Tab }
-  | { kind: "player"; puuid: string; name: string; from: Tab };
+  | { kind: "player"; target: PlayerTarget; name: string; from: Tab }
+  | { kind: "match"; matchId: string; map: string; from: Tab };
 
 /**
  * Screenshot harness: `VITE_MOCK_TAB` / `VITE_MOCK_PLAYER` open a given screen
@@ -49,9 +55,30 @@ type View =
  * inlined at build time and are simply absent from a normal build.
  */
 function initialView(): View {
+  const match = import.meta.env.VITE_MOCK_MATCH;
+  if (match) {
+    return { kind: "match", matchId: match, map: "", from: "matches" };
+  }
+  const searched = import.meta.env.VITE_MOCK_SEARCH;
+  if (searched) {
+    const [name, tag, region] = searched.split("#");
+    if (name && tag) {
+      return {
+        kind: "player",
+        target: { kind: "riot-id", region: region || "eu", name, tag },
+        name: `${name}#${tag}`,
+        from: "matches",
+      };
+    }
+  }
   const player = import.meta.env.VITE_MOCK_PLAYER;
   if (player) {
-    return { kind: "player", puuid: player, name: "Mock Player", from: "live" };
+    return {
+      kind: "player",
+      target: { kind: "puuid", puuid: player },
+      name: "Mock Player",
+      from: "live",
+    };
   }
   const tab = import.meta.env.VITE_MOCK_TAB;
   if (tab === "matches" || tab === "live" || tab === "settings") {
@@ -96,6 +123,15 @@ export function Dashboard() {
       .catch(() => undefined);
   }, [snapshot.revision, profile.updatedAt]);
 
+  /**
+   * Navigating away dismisses an open search popover: a screen should never
+   * open with a dropdown floating over it.
+   */
+  useEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) active.blur();
+  }, [view]);
+
   const refresh = useCallback(() => {
     setBusy(true);
     void refreshProfile()
@@ -136,32 +172,56 @@ export function Dashboard() {
     setView({ kind: "tabs", tab: "overview" });
   }, [changeSettings]);
 
+  const currentTab: Tab = view.kind === "tabs" ? view.tab : view.from;
+
   /** Opening a player keeps the tab to return to. */
-  const openPlayer = useCallback((puuid: string, name: string, from: Tab) => {
-    setView({ kind: "player", puuid, name, from });
+  const openPlayer = useCallback((target: PlayerTarget, name: string, from: Tab) => {
+    setView({ kind: "player", target, name, from });
   }, []);
 
   const openEntry = useCallback(
     (entry: DirectoryEntry) => {
       openPlayer(
-        entry.puuid,
+        { kind: "puuid", puuid: entry.puuid },
         riotId(entry.name, entry.tag),
-        view.kind === "tabs" ? view.tab : "live",
+        currentTab,
       );
     },
-    [openPlayer, view],
+    [openPlayer, currentTab],
+  );
+
+  const openTarget = useCallback(
+    (target: SearchTarget) => {
+      if (target.kind === "puuid") {
+        const known = snapshot.roster.find((entry) => entry.puuid === target.puuid);
+        openPlayer(target, known ? riotId(known.name, known.tag) : "Player", currentTab);
+      } else {
+        openPlayer(target, riotId(target.name, target.tag), currentTab);
+      }
+    },
+    [openPlayer, snapshot.roster, currentTab],
+  );
+
+  const openMatch = useCallback(
+    (matchId: string, map = "") => {
+      setView({ kind: "match", matchId, map, from: currentTab });
+    },
+    [currentTab],
+  );
+
+  const openPlayerByPuuid = useCallback(
+    (puuid: string) => {
+      const known = snapshot.roster.find((entry) => entry.puuid === puuid);
+      openPlayer({ kind: "puuid", puuid }, known ? riotId(known.name, known.tag) : "Player", currentTab);
+    },
+    [openPlayer, snapshot.roster, currentTab],
   );
 
   const openFromRoster = useCallback(
     (puuid: string) => {
-      const player = snapshot.roster.find((entry) => entry.puuid === puuid);
-      openPlayer(
-        puuid,
-        player ? riotId(player.name, player.tag) : "Player",
-        "live",
-      );
+      openPlayerByPuuid(puuid);
     },
-    [openPlayer, snapshot.roster],
+    [openPlayerByPuuid],
   );
 
   const gameData = useGameData();
@@ -174,6 +234,9 @@ export function Dashboard() {
     () => rollMaps(profile.matches, gameData),
     [profile.matches, gameData],
   );
+  // `openEntry` is what the directory rows fall back to when a search result has
+  // no Riot ID; retained so a row always opens *something*.
+  void openEntry;
 
   const offline = snapshot.phase === "offline";
   const signedOut = useMemo(() => signedOutNote(snapshot.note.toLowerCase()), [snapshot.note]);
@@ -232,7 +295,15 @@ export function Dashboard() {
           ))}
         </nav>
         <span className="spacer" />
-        <PlayerSearch onSelect={openEntry} />
+        {settings && meta ? (
+          <PlayerSearch
+            onSelect={openTarget}
+            region={settings.region}
+            onRegionChange={(next) => changeSettings({ region: next })}
+            regions={meta.regions}
+            configured={meta.henrikConfigured}
+          />
+        ) : null}
         <div className="topbar__status">
           <span className={`phase-chip phase-${snapshot.phase}`}>
             {snapshot.phase === "agent_select"
@@ -282,23 +353,40 @@ export function Dashboard() {
       <main className="content">
         {view.kind === "player" ? (
           <PlayerPage
-            puuid={view.puuid}
+            target={view.target}
             fallbackName={view.name}
             onBack={() => setView({ kind: "tabs", tab: view.from })}
+            onOpenMatch={(matchId) => openMatch(matchId)}
+            region={settings.region}
+            regions={meta?.regions ?? []}
+            onRegionChange={(next) => {
+              changeSettings({ region: next });
+              if (view.target.kind === "riot-id") {
+                setView({ ...view, target: { ...view.target, region: next } });
+              }
+            }}
+          />
+        ) : null}
+
+        {view.kind === "match" ? (
+          <MatchPage
+            matchId={view.matchId}
+            fallbackMap={view.map}
+            onBack={() => setView({ kind: "tabs", tab: view.from })}
+            onOpenPlayer={openPlayerByPuuid}
           />
         ) : null}
 
         {tab === "overview" ? (
           <div className="overview">
-            <HeroCard
-              profile={profile}
-              name={name}
-              region={settings.region}
-              fallbackName={snapshot.selfName}
-              rosterLevel={selfLevel}
+            <ProfileHero
+              model={profileHero(profile, name, settings.region, selfLevel)}
             />
             <TrendTiles profile={profile} />
             <RrGraph profile={profile} />
+            <AgentRoll matches={profile.matches} agents={profile.agents} />
+            <MapRoll maps={mapRoll} title="Top maps" />
+            <WeaponRoll weapons={profile.weapons} />
             <RecentForm
               matches={profile.matches}
               onSeeAll={() => setView({ kind: "tabs", tab: "matches" })}
@@ -319,7 +407,11 @@ export function Dashboard() {
                   detail="Play any mode and the result shows up here within a second."
                 />
               ) : (
-                <MatchTable matches={profile.matches.slice(0, 6)} compact />
+                <MatchTable
+                  matches={profile.matches.slice(0, 6)}
+                  compact
+                  onOpen={(matchId) => openMatch(matchId)}
+                />
               )}
             </section>
           </div>
@@ -333,7 +425,7 @@ export function Dashboard() {
                 <div className="card-head">
                   <h2 className="card-title">Recent matches</h2>
                   <span className="card-hint">
-                    {profile.matches.length} loaded
+                    {profile.matches.length} loaded · click a row for the scoreboard
                   </span>
                 </div>
                 {profile.matches.length === 0 ? (
@@ -342,12 +434,16 @@ export function Dashboard() {
                     detail="Every mode appears here with kills, headshots and RR where the ladder applies."
                   />
                 ) : (
-                  <MatchTable matches={profile.matches} />
+                  <MatchTable
+                    matches={profile.matches}
+                    onOpen={(matchId) => openMatch(matchId)}
+                  />
                 )}
               </section>
               <div className="matches__side">
-                <AgentRoll matches={profile.matches} />
-                <MapRoll maps={mapRoll} />
+                <AgentRoll matches={profile.matches} agents={profile.agents} />
+                <MapRoll maps={mapRoll} title="Top maps" />
+                <WeaponRoll weapons={profile.weapons} />
               </div>
             </div>
           </div>
