@@ -384,10 +384,32 @@ select {
 }
 
 .vr-name {
+  /* Name, badge and RR delta sit on one flex line so the badge hugs the Riot
+     ID instead of drifting to the right edge of a flexible cell. */
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  letter-spacing: 0.01em;
+}
+
+/* Only the text truncates; the badge keeps its 18 px footprint. */
+.vr-name__text {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  letter-spacing: 0.01em;
+  min-width: 0;
+}
+
+/* A player with no reported rank: the dash stays in the badge's slot so rows
+   with and without a badge keep the same text start. */
+.vr-badge-dash {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
 }
 
 /* Incognito: the agent stands in for the hidden Riot ID, muted. */
@@ -404,9 +426,9 @@ select {
   color: var(--vr-text);
 }
 
-/* Own row: the last match's RR change, inline after the name. */
+/* Own row: the last match's RR change, inline after the name and badge. */
 .vr-delta {
-  margin-left: 7px;
+  margin-left: 1px;
   font-family: var(--vr-font-numeric);
   font-size: 11px;
   font-style: normal;

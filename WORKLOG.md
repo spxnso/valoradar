@@ -819,3 +819,67 @@ fallbacks as live data.
 1. Capture a real `BonusStore` payload during an event and pin the fixture.
 2. Show the bundle's item list on hover/expansion (needs `FeaturedBundle.Bundles[]`).
 3. Surface the entitlement count per weapon in the store (owned skins per gun).
+
+## 2026-12-14 · Chunk 9 — rank badge beside the Riot ID in the overlay
+
+**Request.** "In the Tab overlay, add the small rank icon next to the player
+username."
+
+**Root cause.** The badge existed, but it had its own 22 px grid track between
+the flexible name cell and the RR column. Because the name cell is `1fr`, the
+badge was pushed to the right edge of that track — visually attached to the RR
+number, roughly 100 px away from the Riot ID, which reads as "no rank icon next
+to the name".
+
+**Change.**
+
+* `src/overlay/Overlay.tsx`: the 18 px `RankBadge` now renders *inside* the name
+  cell, immediately after the text and before the own-row RR delta. The grid
+  template lost its badge track (`20px minmax(0, 1fr) <stats…>`), and
+  `ColumnLabels` lost the matching empty placeholder, so header and rows stay
+  1:1.
+* `src/styles.css`: `.vr-name` became a flex line (`gap: 6px`, `min-width: 0`);
+  the new `.vr-name__text` owns the ellipsis, so a long Riot ID truncates while
+  the badge keeps its footprint. `.vr-badge-dash` reserves the same 18 px slot
+  when a ranked-mode player has no reported tier, so names still start at one x
+  position across rows. `.vr-delta` margin 7 px → 1 px (the flex gap owns the
+  spacing now).
+* No Rust change: panel width, row height and the column widths are unchanged,
+  and `overlay_ui::place` never modelled the badge track.
+
+**Consequences reviewed on screenshots** (`--mock`, `VALORADAR_MOCK_HOLD=1`):
+
+* Competitive, 10 players: badge sits 6 px right of the Riot ID, RR column keeps
+  its tabular alignment; the own row reads `Nova ▮▮ -19`.
+* A player with no rank (Echo) keeps the badge slot as a muted dash and its RR
+  cell as a dash — no empty cell, no zero.
+* Deathmatch (`VALORADAR_MOCK_QUEUE=deathmatch`): no badge at all, no leftover
+  column, `K · K/D · HS` unchanged — so the rank-less modes did not grow a gap.
+* Long Riot IDs truncate with an ellipsis and never collide with the badge.
+
+**Live check (release build, real game, Ability Draft Arena).** The overlay page
+was read through the WebView2 dev port while the user was mid-match:
+`--vr-grid = "20px minmax(0, 1fr) 30px 34px 32px"`, header labels `K · K/D · HS`,
+five cells per row, `panel.scrollWidth == panel.clientWidth == 320` — no stat
+column is clipped, and HS% is the last cell in the score modes exactly as in the
+ranked set. The panel has three columns because the queue is not ranked; the
+badge never was a stat column.
+
+**Open item found in that live check.** Ability Draft Arena seats **16** players,
+while `MAX_FREE_FOR_ALL_ROWS` / `MAX_FREE_FOR_ALL` is 12 (sized for a twelve-seat
+deathmatch), so the last four rows of a 16-player arena lobby are not drawn.
+Fixing it needs tighter 16-row geometry (~21 px rows) or a scrolling list, and
+both touch the Rust height budget and its tests — left out of this chunk on
+purpose, recorded under Next.
+
+**Checks.** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+`cargo test --lib` → 184 passing; `pnpm exec tsc --noEmit`; `pnpm build`
+→ 93.18 kB gzip JS, 9.37 kB gzip CSS; `pnpm tauri build` release exe relaunched.
+
+**Deliberately not done.**
+
+* Widening the badge to 20 px (the icon size) — at 18 px it reads as a glyph
+  next to the name instead of a second avatar, which is what the client does.
+* A tooltip on the badge-placeholder dash: the overlay is click-through, so a
+  hover title can never be reached. The `rank-badge-empty` plate already carries
+  `title="Unranked"` for the tiers that do reach it.

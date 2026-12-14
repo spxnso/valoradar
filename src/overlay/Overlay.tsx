@@ -92,13 +92,13 @@ interface RowProps {
   /** `null` renders an empty slot (player not known yet). */
   player: PlayerView | null;
   columns: StatColumn[];
-  /** Rank badge column; off in modes without a ladder. */
+  /** Inline rank badge beside the name; off in modes without a ladder. */
   showRank: boolean;
 }
 
 /**
- * One scoreboard row: agent portrait, Riot ID, rank badge, then one fact per
- * cell — the density and order of the in-game scoreboard.
+ * One scoreboard row: agent portrait, Riot ID with the rank badge attached,
+ * then one fact per cell — the density and order of the in-game scoreboard.
  *
  * Memoised on the player reference: the store reconciles roster entries by
  * reference, so a row only re-renders when this player's own data changed.
@@ -150,7 +150,25 @@ const PlayerRow = memo(function PlayerRow({ player, columns, showRank }: RowProp
             : ""
         }
       >
-        {name || <Dash />}
+        <span className="vr-name__text">{name || <Dash />}</span>
+        {/* The badge rides beside the Riot ID, the way the client pairs the
+            rank icon with a name. It is inlined rather than given its own
+            column so it can never be read as belonging to the RR cell. */}
+        {showRank && player ? (
+          known ? (
+            <RankBadge
+              tier={player.rankTier}
+              icon={player.rankIcon}
+              color={player.rankColor}
+              name={player.rankName}
+              size={18}
+            />
+          ) : (
+            <span className="vr-badge-dash">
+              <Dash />
+            </span>
+          )
+        ) : null}
         {delta ? (
           <em
             className={
@@ -161,19 +179,6 @@ const PlayerRow = memo(function PlayerRow({ player, columns, showRank }: RowProp
           </em>
         ) : null}
       </span>
-      {showRank ? (
-        known && player ? (
-          <RankBadge
-            tier={player.rankTier}
-            icon={player.rankIcon}
-            color={player.rankColor}
-            name={player.rankName}
-            size={18}
-          />
-        ) : (
-          <Dash />
-        )
-      ) : null}
       {columns.map((column) => {
         const value = cellValue(player, column);
         return (
@@ -235,10 +240,8 @@ const Team = memo(function Team({
 /** Column labels, aligned to the same grid as the rows. */
 const ColumnLabels = memo(function ColumnLabels({
   columns,
-  showRank,
 }: {
   columns: StatColumn[];
-  showRank: boolean;
 }) {
   return (
     <div className="vr-cols" aria-hidden="true">
@@ -246,7 +249,6 @@ const ColumnLabels = memo(function ColumnLabels({
           a "PLAYER" label only crowds the agent portraits. */}
       <span />
       <span />
-      {showRank ? <span /> : null}
       {columns.map((column) => (
         <span key={column} className="vr-num">
           {COLUMN_SPECS[column].label}
@@ -341,12 +343,11 @@ export function Overlay() {
   // Both grid templates are derived from the column set, so the header and the
   // rows can never drift apart, and a value swap never changes a width.
   const grid = useMemo(() => {
-    const badge = showRank ? " 22px" : "";
     const stats = columns
       .map((column) => ` ${COLUMN_SPECS[column].width}px`)
       .join("");
-    return `20px minmax(0, 1fr)${badge}${stats}`;
-  }, [columns, showRank]);
+    return `20px minmax(0, 1fr)${stats}`;
+  }, [columns]);
 
   const allies = useMemo(
     () => snapshot.roster.filter((player) => player.ally),
@@ -369,7 +370,7 @@ export function Overlay() {
       >
         <div className="vr-panel__fill">
           <TitleBar snapshot={snapshot} />
-          <ColumnLabels columns={columns} showRank={showRank} />
+          <ColumnLabels columns={columns} />
           {teamBased ? (
             <>
               <Team
