@@ -353,6 +353,12 @@ when an account is not found. The key is stored in `henrik.json` under the app d
 folder, is never returned to the UI, and is only sent to `api.henrikdev.xyz`.
 
 
+### Store
+
+![Daily offers and the featured bundle](docs/store-regular.png)
+
+![Night Market](docs/store-night-market.png)
+
 ## Borderless-windowed note
 
 The overlay is an always-on-top, frameless, transparent, click-through window
