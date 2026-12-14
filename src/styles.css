@@ -1361,7 +1361,7 @@ body {
 .table__row {
   display: grid;
   grid-template-columns:
-    54px minmax(0, 1.6fr) minmax(120px, 0.7fr) 58px 84px 48px 50px 48px;
+    54px 196px minmax(150px, 1fr) 58px 84px 48px 50px 48px;
   gap: 12px;
   align-items: center;
 }
@@ -1459,7 +1459,7 @@ body {
 .table--compact .table__head,
 .table--compact .table__row {
   grid-template-columns:
-    54px minmax(0, 1.5fr) minmax(120px, 0.7fr) 58px 84px 48px 50px 48px;
+    54px 176px minmax(140px, 1fr) 58px 84px 48px 50px 48px;
 }
 
 /* --------------------------------------------------------------- states */
@@ -1683,7 +1683,9 @@ body {
 }
 
 .field select,
-.field input[type="number"] {
+.field input[type="number"],
+.field input[type="password"],
+.field input[type="text"] {
   width: 100%;
   padding: 9px 11px;
   background: var(--vr-canvas);
@@ -1695,7 +1697,9 @@ body {
 }
 
 .field select:focus,
-.field input[type="number"]:focus {
+.field input[type="number"]:focus,
+.field input[type="password"]:focus,
+.field input[type="text"]:focus {
   border-color: var(--vr-red);
   outline: none;
 }
@@ -3280,16 +3284,20 @@ body {
 .table--no-rr .table__head,
 .table--no-rr .table__row {
   grid-template-columns:
-    54px minmax(0, 1.6fr) minmax(120px, 0.7fr) 58px 84px 48px 50px;
+    54px 196px minmax(150px, 1fr) 58px 84px 48px 50px;
 }
 
 .table--compact.table--no-rr .table__head,
 .table--compact.table--no-rr .table__row {
   grid-template-columns:
-    54px minmax(0, 1.5fr) minmax(120px, 0.7fr) 58px 84px 48px 50px;
+    54px 176px minmax(140px, 1fr) 58px 84px 48px 50px;
 }
 
 /* An empty chart is a line of copy, not a 200px placeholder box. */
+.graph-card--empty {
+  min-height: 0;
+}
+
 .graph-empty {
   margin: 0;
   max-width: 58ch;
@@ -3319,4 +3327,13 @@ body {
   width: 10px;
   height: 3px;
   background: var(--vr-red);
+}
+
+/* Call to action inside a failed profile: a card, not a dead end. */
+.settings-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 720px;
 }

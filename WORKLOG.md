@@ -521,3 +521,151 @@ the match-details response) before touching code.
 * `--mock` with `VALORADAR_MOCK_QUEUE=abilitydraftarena VALORADAR_MOCK_HOLD=1`:
   overlay header reads `Ability Draft Arena · IN MATCH`, eight rows with agent
   icons and K/D · HS%; the current-match page lists the same eight players.
+
+## 2026-12-14 · Chunk 7 — profile rework, match pages, real search
+
+Two commits: `9381939` (Rust pipeline) and `7aff79f` (UI), plus the review fixes
+in this chunk.
+
+### What the Rust side gained
+
+* **Assets schema 3.** `/v1/playercards` (1040 cards, only `smallArt` + `wideArt`
+  kept: 376 kB on disk) and `/v1/weapons` (icon + category) join agents, tiers and
+  maps. `parse_cards` / `parse_weapons` fall back to `largeArt`/`displayIcon` and
+  drop entries with no art, so a malformed row can never render a broken image.
+  `gamedata::card()` / `weapon()` are the only lookups the UI uses.
+* **`matches` module.** A match is fetched once (`glz /match-details/v1/matches/{id}`),
+  converted to a `MatchView` and stored as `data_dir/matches/{id}.json`. The view
+  groups by the raw `teamId` (Gauntlet's `Team_1…Team_8` survives), puts the local
+  team first, and only says "your team / enemy team" when there are exactly two
+  teams and the mode is team-based; arena says `team N`. ACS is damage over rounds
+  played (the payload has no ACS field), damage sums `roundDamage`, HS% comes from
+  `roundResults[].playerStats[].damage`, observers are filtered out. Weapon kills
+  are counted from `kills[].finishDamage` (top-level and per-round), keyed by the
+  normalised weapon id and resolved through the asset table.
+* **`henrik` module.** `StatsProvider` is an object-safe trait (`BoxFut`) so the
+  live client and the mock are swappable. `Henrik` keeps one pooled client, sends
+  the key in `Authorization`, retries a `429` once honouring `retry-after` (capped
+  at 3 s) and maps every failure to a stable code: `no-key`, `not-found`,
+  `bad-key`, `rate-limited`, `transport`. `ReplyCache` is persisted
+  (`henrik-cache.json`, 200 entries) with TTLs: account 24 h, MMR 15 min, stored
+  matches 10 min. The key lives in its own `henrik.json` and is never serialised
+  back to the UI.
+* **`http`** gained a third pool for external hosts, and `external_get` returns
+  `{status, retry_after, remaining, body}` so `401`/`404`/`429` are data, not
+  errors.
+* **Own profile** now computes peak tier, the player card (loadout →
+  `Identity.PlayerCardID`, falling back to the newest stored match) and agent/map/
+  weapon roll-ups from the incremental match store.
+* **Mock provider** answers with documents shaped exactly like the live API:
+  names `ghost`/`missing` → not found, `ratelimit` → 429, `newbie` → an account
+  with zero matches. Mock mode also seeds an in-memory key (`mock-key`) so the
+  keyed paths stay exercised; clearing it in Settings reaches the real `no-key`
+  state without a fake secret ever being written to disk.
+
+### Endpoint discrepancies handled
+
+| Assumption | Reality | Handling |
+| --- | --- | --- |
+| `mmr.currenttier` is enough | the payload splits current tier, `ranking_in_tier`, `highest_rank.tier`, per-season wins and `mmr_change_to_last_game` | each field is read separately; a missing one stays `null` and renders a dash |
+| stored matches carry RR | they carry rank, K/D/A and shots, **no RR delta** | the RR column is dropped on community profiles instead of printing dashes |
+| a match has one `red`/`blue` pair | arena modes have up to eight teams | teams are grouped by raw id; the summary compares ids |
+| `ACS` exists in the payload | only damage per round does | ACS = Σ damage / rounds played |
+| player cards are on the account | they are on the **loadout** (`/personalization/v1/players/{puuid}/playerloadout`) | loadout first, newest stored match as fallback |
+| a key is a key | the server is the authority, but an obviously truncated paste is not worth a round trip | `key_looks_valid` (≥ 8 chars, no whitespace) rejects it locally with an actionable message |
+
+The HenrikDev response shapes were written from the published v1/v2/v4 docs and
+the field names the console exposes; **no live key was available**, so every field
+is parsed defensively and the parsers are unit-tested against captured-shaped
+samples. This is the one thing in this chunk I could not verify against the real
+service.
+
+### UI work (this pass)
+
+* **Hero** (`dashboard/hero.tsx`): one model built from either the own profile or
+  a `PlayerProfile`, so both pages render the same component. Wide card art is a
+  flat backdrop (`opacity .34`, `saturate .8`, no gradient, no blur, no shadow);
+  the avatar is the card's small art, with the player's initial + a red tick when
+  no card is known. Rating cells are fixed at 158 px so "ASCENDANT 2" fits, and
+  the peak cell never prints a fake number.
+* **Match page**: map splash hero, outcome + score, two team cards with the
+  scoreboard's own column order (agent · player · rank · level · K/D/A · K/D ·
+  HS% · ACS · damage), a totals row per team, and colour only on the enemy header,
+  win/lose and the own row.
+* **Search**: the panel is a real dropdown with a red-tinted lookup row for a full
+  `name#tag`, the local directory below it and a region selector at the bottom.
+  Navigating away blurs the input and closes the panel; tab changes also reset the
+  scroll position.
+* **Global search settings**: write-only password field with save/clear, state
+  copy ("Key saved", "Key cleared", "That key is too short…"), the Discord hint and
+  the region-scoping note.
+* **No-key dead end removed**: the failed profile shows what happened plus an
+  "Unlock global search" card with a button into Settings.
+* **Live / current-match tab**: ranks the way the overlay shows them, and the level
+  when the mode has no ladder (the cell is never empty).
+
+### Screenshot review (mock, 1440×900 / 1280×800 / 320×412)
+
+Reviewed: overview, matches, current match (Deathmatch + Unrated/competitive),
+match page, own profile, searched community profile, brand-new account, no-key,
+not-found, rate-limited, settings, overlay in Unrated agent select and Deathmatch.
+
+Issues found and fixed in this pass:
+
+1. The roll-up cards were auto-placed **after** the match history (the overview
+   grid had no rows left) — placed explicitly: chart + trends, then agents/maps,
+   weapons/recent form, match history.
+2. The graph card stretched over two rows and left a 140 px hole under the line —
+   the chart now spans one row and the card hugs its content.
+3. Weapon shares in mock were a descending ladder (100 %, 85 %…) — computed from
+   kills over total kills like the real roll-up.
+4. The agent column absorbed all slack in the match table, pushing the agent name
+   into the middle of the card — the map track is fixed, the agent track flexes.
+5. The empty RR card was a 270 px dashed box on a community profile — now a single
+   paragraph and `min-height: 0`.
+6. The API-key input rendered with the platform's native chrome — it now shares the
+   `field` control styling.
+7. Clearing the key claimed "Key saved" — separate "cleared" state.
+8. Mock profiles had no card art (an empty avatar plate) — mock picks a stable card
+   from the asset table.
+9. MapRoll had no column labels — a legend row now names games and win rate.
+10. The mode title in the overlay title bar was mixed case — uppercase, tracked,
+    condensed like every other panel header.
+
+### Verification
+
+* `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test --lib` → **169 passing**; `pnpm exec tsc --noEmit`; `pnpm build`
+  → 91.4 kB gzip JS, 8.5 kB gzip CSS.
+* Mock run (`VALORADAR_MOCK_HOLD=1`, CDP screenshots at fixed viewports): every
+  screen above, including the four failure states and the zero-match account.
+
+### References actually fetched
+
+**None in this pass.** No external page was fetched for this chunk: the design
+tokens (`design-tokens.css`) and their measurements from the Patch 13.06 boards
+already exist in the repo and were reused verbatim, and the only network calls were
+the Riot local API and `valorant-api.com` (assets). I did not want to invent new
+values for the hero, match page or search — every new component is built from the
+existing tokens: canvas/panel/bar fills, the 10 px chamfer, 0.12 hairlines, the one
+red accent, Barlow Condensed caps and tabular numerals.
+
+### Deliberately not done
+
+* **Round-by-round timeline** under a match page. The stored `MatchView` has no
+  per-round winner list; adding one means a cache-schema bump and a second fetch
+  path for every stored match. The page is honest without it.
+* **Per-act RR context on community profiles.** The provider returns a season
+  summary, not a per-match curve; plotting it would imply data that does not exist.
+* **Live verification of HenrikDev.** Needs a real key; the parser is defensive and
+  unit-tested, and every failure code has a designed state.
+* **Weapon icons for community profiles.** Their stored matches do not carry
+  weapon kills, so the card explains the source instead of showing a fake list.
+
+### Next
+
+1. Verify the three HenrikDev endpoints against a real key and pin the field names
+   with captured fixtures.
+2. Round timeline + act boundaries on the RR graph (`/v1/seasons`).
+3. A "compare with me" strip on player profiles (RR gap, K/D gap) using only local
+   data.

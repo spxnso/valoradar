@@ -5,6 +5,7 @@ import { Sparkline } from "../components/Sparkline";
 import { mapArt, mapLabel, useGameData } from "../lib/gamedata";
 import type { GameData } from "../lib/types";
 import {
+  count,
   DASH,
   deltaLabel,
   matchDate,
@@ -209,7 +210,11 @@ export const RrGraph = memo(function RrGraph({ profile }: RrGraphProps) {
         <h2 className="card-title">Ranked rating</h2>
         <span className="card-hint">
           {points.length > 0 ? `last ${points.length} ranked games` : "no data"}
-          {gain !== 0 ? ` · ${gain > 0 ? "+" : ""}${gain} RR` : ""}
+          {gain !== 0 ? (
+            <span className={gain > 0 ? "delta-up" : "delta-down"}>
+              {` · ${gain > 0 ? "+" : ""}${gain} RR`}
+            </span>
+          ) : null}
         </span>
       </div>
       <RrChart points={points} color={profile.rankColor} />
@@ -635,7 +640,9 @@ export const LiveRoster = memo(function LiveRoster({
         <span />
         <span>Player</span>
         <span>Agent</span>
-        <span>{mode.ranked ? "Rank · RR" : ""}</span>
+        <span className={mode.ranked ? undefined : "num"}>
+          {mode.ranked ? "Rank · RR" : "Level"}
+        </span>
         <span className="num">K/D</span>
         <span className="num">WR</span>
         <span className="num">HS</span>
@@ -727,8 +734,9 @@ const LiveRow = memo(function LiveRow({ player, ranked, onSelect }: LiveRowProps
             </span>
           </span>
         ) : (
-          // Keeps the grid columns aligned in modes without a ladder.
-          <span />
+          // Without a ladder the cell shows the account level: the column keeps
+          // its footprint and still carries a fact.
+          <span className="num live__level">{count(player.level)}</span>
         )}
         <span className="num">{ratio(player.kd)}</span>
         <span className="num">{percent(player.winRate)}</span>

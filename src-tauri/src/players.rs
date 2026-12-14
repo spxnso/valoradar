@@ -510,6 +510,12 @@ pub async fn document(
     if let Some(value) = shared.henrik_cached(doc, region, name, tag) {
         return Ok(value);
     }
+    // Both modes honour the key gate, so `--mock` shows the same "no key" state
+    // a real install gets before the user pastes one in.
+    let key = shared.henrik_key();
+    if key.is_empty() {
+        return Err("no-key".to_string());
+    }
     if shared.mode == "mock" {
         let provider = crate::mock::MockProvider;
         let value = crate::henrik::call(&provider, doc, region, name, tag)
@@ -517,10 +523,6 @@ pub async fn document(
             .map_err(|error| error.code().to_string())?;
         shared.henrik_store(doc, region, name, tag, value.clone());
         return Ok(value);
-    }
-    let key = shared.henrik_key();
-    if key.is_empty() {
-        return Err("no-key".to_string());
     }
     let provider = crate::henrik::Henrik::new(&shared.http, &key);
     let value = crate::henrik::call(&provider, doc, region, name, tag)

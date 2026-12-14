@@ -27,8 +27,20 @@ to be near zero.
   game's own scoreboard. Agent portrait, Riot ID, rank badge + RR, account level,
   K/D over the last five games and win rate, allies above and enemies below. An
   incognito opponent has no Riot ID, so the agent they locked is shown instead.
-* Dashboard with your own profile: rank, RR, peak, season wins, K/D, headshot
-  rate, an RR graph, recent match history and settings.
+* Dashboard with your own profile: a player-card hero, current and peak rank
+  badges, RR, season wins, K/D, headshot rate, an RR graph, most played agents,
+  maps and weapons, recent form and match history.
+* **Match pages**: both teams, every player with agent portrait, rank at the time,
+  level, K/D/A, K/D, HS%, ACS and damage, plus per-team totals. Any row opens that
+  player's profile.
+* **Player profiles** for anyone: from the live roster, a match page or the search
+  bar. Same hero, rating badges, roll-ups and history, with a muted dash wherever
+  the source has no value.
+* **Global search by Riot ID** through the community HenrikDev API: type
+  `name#tag`, pick the region, open the profile. The key is free and user-supplied
+  (Settings → Global search); without one, search still filters the players you
+  have already met. Responses are cached, `429` backs off, and any failure shows a
+  readable state instead of an empty page.
 * Region selection (EU / NA / AP / KR / BR / LATAM / PBE), overlay on/off,
   scoreboard key, click-through on/off, screen corner, poll intervals.
 * Persistent per-PUUID cache: meeting the same player again costs zero requests.
@@ -145,7 +157,9 @@ destroyed when the phase changes back.
 | `assets` | valorant-api agents/tiers/maps, disk cache, offline fallbacks |
 | `gamedata` | the one place an agent, map or tier id becomes a name/icon |
 | `modes` | queue registry: display name, ranked flag, which stat columns apply |
+| `matches` | stored match records: scoreboard view, per-match aggregates, incremental history |
 | `players` | any player's profile: fetch, roll-ups, Riot ID search |
+| `henrik` | community stats provider behind a trait: key, reply cache, retry/backoff |
 | `profile` | own profile, RR curve, match history |
 | `settings` | persisted user settings |
 | `shared` | snapshot/profile state, overlay visibility, diagnostics |
@@ -290,6 +304,31 @@ The main window reuses the same system: `#081018` chrome, tabs as tracked capita
 with a red rule under the active one, panels with the same chamfer and hairline,
 lobby-style list rows and a white-on-black primary action (the client reserves red
 for state, not for buttons).
+
+The profile hero paints the player card's wide art as a flat, dimmed backdrop
+(`opacity .34`, no gradient, no blur) so the card art never fights the type; the
+small art fills the 64 px avatar plate, which falls back to the player's initial
+and a red tick when no card is known. Two rating cells sit behind a hairline:
+current tier + RR with the last delta, and the peak tier reached.
+
+Tables keep one fact per column with fixed tracks, so a value arriving never
+shifts a neighbour. Columns that a source cannot fill are dropped rather than
+dashed: a community profile has no per-match RR, so the RR column disappears and
+the rating card becomes one line of copy instead of an empty chart.
+
+### Player pages and global search
+
+Clicking a row in the live roster, a match scoreboard or a search result opens the
+same player page; the layout is the one described above. The Riot pipeline answers
+when the player is local (full history, RR curve, per-match deltas), and the
+community provider answers for everyone else with its own `source` flag, which the
+UI uses to decide what to show.
+
+Global search is region-scoped on purpose: Riot IDs are not unique across regions,
+so the search bar carries a region selector and the profile page can switch region
+when an account is not found. The key is stored in `henrik.json` under the app data
+folder, is never returned to the UI, and is only sent to `api.henrikdev.xyz`.
+
 
 ## Borderless-windowed note
 

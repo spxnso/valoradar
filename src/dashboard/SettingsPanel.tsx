@@ -16,6 +16,14 @@ interface SettingsPanelProps {
   diagnostics: Diagnostics | null;
 }
 
+/** Turns the command's failure code into something a player can act on. */
+function keyErrorText(reason: unknown): string {
+  const text = String(reason);
+  return text.includes("bad-key-format")
+    ? "That key is too short — paste the full key from the HenrikDev Discord."
+    : "Couldn't save the key — try again.";
+}
+
 const POLL_FIELDS: { key: keyof Settings; label: string; hint: string }[] = [
   { key: "pollMenuMs", label: "Menu poll (ms)", hint: "only a state probe runs" },
   {
@@ -41,7 +49,10 @@ export const SettingsPanel = memo(function SettingsPanel({
 }: SettingsPanelProps) {
   const [capturing, setCapturing] = useState(false);
   const [keyInput, setKeyInput] = useState("");
-  const [keyState, setKeyState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [keyState, setKeyState] = useState<"idle" | "saving" | "saved" | "cleared" | "error">(
+    "idle",
+  );
+  const [keyError, setKeyError] = useState("");
 
   // The key is write-only from the UI's point of view: Rust never returns it, so
   // the field starts empty and only ever carries what the user just typed.
@@ -55,7 +66,10 @@ export const SettingsPanel = memo(function SettingsPanel({
         setKeyInput("");
         onRefresh();
       },
-      () => setKeyState("error"),
+      (reason: unknown) => {
+        setKeyState("error");
+        setKeyError(keyErrorText(reason));
+      },
     );
   }, [keyInput, onRefresh]);
 
@@ -63,11 +77,14 @@ export const SettingsPanel = memo(function SettingsPanel({
     setKeyState("saving");
     setApiKey("").then(
       () => {
-        setKeyState("saved");
+        setKeyState("cleared");
         setKeyInput("");
         onRefresh();
       },
-      () => setKeyState("error"),
+      (reason: unknown) => {
+        setKeyState("error");
+        setKeyError(keyErrorText(reason));
+      },
     );
   }, [onRefresh]);
 
@@ -188,7 +205,11 @@ export const SettingsPanel = memo(function SettingsPanel({
               type="password"
               autoComplete="off"
               spellCheck={false}
-              placeholder={meta?.henrikConfigured ? "key saved" : "paste your key"}
+              placeholder={
+                meta?.henrikConfigured
+                  ? "paste a new key to replace the stored one"
+                  : "paste your key"
+              }
               value={keyInput}
               onChange={(event) => {
                 setKeyInput(event.target.value);
@@ -213,19 +234,24 @@ export const SettingsPanel = memo(function SettingsPanel({
             <button
               type="button"
               className="btn btn--ghost"
-              disabled={keyState === "saving" || !meta?.henrikConfigured}
+              disabled={
+                keyState === "saving" ||
+                (!meta?.henrikConfigured && keyState !== "saved")
+              }
               onClick={clearApiKey}
             >
               Clear
             </button>
             <span className="field-hint">
               {keyState === "error"
-                ? "Couldn't save the key — try again."
+                ? keyError
                 : keyState === "saved"
                   ? "Key saved. Global search is live."
-                  : meta?.henrikConfigured
-                    ? "Key configured."
-                    : "No key configured."}
+                  : keyState === "cleared"
+                    ? "Key cleared. Global search is off."
+                    : meta?.henrikConfigured
+                      ? "Key configured."
+                      : "No key configured."}
             </span>
           </div>
           <p className="settings__copy settings__copy--muted">
@@ -235,17 +261,6 @@ export const SettingsPanel = memo(function SettingsPanel({
           </p>
         </section>
 
-        <section className="card settings__section settings__about">
-          <h2 className="card-title">About</h2>
-          <p className="settings__copy">
-            Valoradar is an unofficial, read-only companion. It talks to Riot&apos;s
-            local client API, never to game memory, and never sends input.
-          </p>
-          <p className="settings__copy">
-            Not affiliated with Riot Games. VALORANT is a trademark of Riot Games,
-            Inc. MIT licensed.
-          </p>
-        </section>
       </div>
 
       <div className="settings__col">
@@ -370,6 +385,17 @@ export const SettingsPanel = memo(function SettingsPanel({
           </dl>
         </section>
 
+        <section className="card settings__section settings__about">
+          <h2 className="card-title">About</h2>
+          <p className="settings__copy">
+            Valoradar is an unofficial, read-only companion. It talks to Riot&apos;s
+            local client API, never to game memory, and never sends input.
+          </p>
+          <p className="settings__copy">
+            Not affiliated with Riot Games. VALORANT is a trademark of Riot Games,
+            Inc. MIT licensed.
+          </p>
+        </section>
 
       </div>
     </div>

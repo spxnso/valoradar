@@ -31,11 +31,34 @@ interface PlayerPageProps {
   region?: string;
   onRegionChange?: (region: string) => void;
   regions?: { id: string; label: string }[];
+  /** Opens Settings, used by the "no key" empty state. */
+  onOpenSettings?: () => void;
+}
+
+/** Short headline per provider failure code. */
+function failureTitle(code: string): string {
+  // Rejections arrive as a code, sometimes with a prefix: take the tail.
+  const trimmed = code.slice(code.lastIndexOf(":") + 1).trim();
+  switch (trimmed) {
+    case "no-key":
+      return "Global search is off";
+    case "not-found":
+      return "Account not found";
+    case "bad-key":
+      return "The API key was rejected";
+    case "rate-limited":
+      return "Rate limit reached";
+    case "transport":
+      return "Community API unreachable";
+    default:
+      return "Could not load this profile";
+  }
 }
 
 /** Human explanation per provider failure code. */
 function failureText(code: string, region: string): string {
-  const trimmed = code.replace(/^.*?:\s*/, "").trim();
+  // Rejections arrive as a code, sometimes with a prefix: take the tail.
+  const trimmed = code.slice(code.lastIndexOf(":") + 1).trim();
   switch (trimmed) {
     case "no-key":
       return "Global search needs a free API key. Add one in Settings to look up any Riot ID.";
@@ -73,6 +96,7 @@ export function PlayerPage({
   region,
   onRegionChange,
   regions = [],
+  onOpenSettings,
 }: PlayerPageProps) {
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [error, setError] = useState("");
@@ -116,13 +140,7 @@ export function PlayerPage({
         <div className="player-page__error">
           <StatusBanner
             tone={error.includes("no-key") ? "info" : "warn"}
-            title={
-              error.includes("no-key")
-                ? "Global search is off"
-                : error.includes("not-found")
-                  ? "Account not found"
-                  : "Could not load this profile"
-            }
+            title={failureTitle(error)}
             detail={failureText(error, activeRegion || "this region")}
           />
           <div className="player-page__error-actions">
@@ -147,6 +165,23 @@ export function PlayerPage({
               </label>
             ) : null}
           </div>
+          {error.includes("no-key") && onOpenSettings ? (
+            <section className="card settings-cta">
+              <h2 className="card-title">Unlock global search</h2>
+              <p className="settings__copy">
+                Any public player profile — rank, peak, recent matches — comes from
+                the free HenrikDev API. It needs a personal key from their Discord,
+                pasted into Settings → Global search.
+              </p>
+              <p className="settings__copy settings__copy--muted">
+                The key is stored on this machine only and sent to nothing but
+                api.henrikdev.xyz. Valoradar stays read-only either way.
+              </p>
+              <button className="button" onClick={onOpenSettings}>
+                Open settings
+              </button>
+            </section>
+          ) : null}
         </div>
       ) : null}
 
@@ -169,7 +204,13 @@ export function PlayerPage({
           />
 
           <div className="profile-grid">
-            <section className="card graph-card">
+            <section
+              className={
+                profile.rrHistory.length > 0
+                  ? "card graph-card"
+                  : "card graph-card graph-card--empty"
+              }
+            >
               <div className="card-head">
                 <h2 className="card-title">Ranked rating</h2>
                 <span className="card-hint">

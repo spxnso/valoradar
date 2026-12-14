@@ -130,6 +130,8 @@ export function Dashboard() {
   useEffect(() => {
     const active = document.activeElement;
     if (active instanceof HTMLElement) active.blur();
+    const content = document.querySelector(".content");
+    if (content instanceof HTMLElement) content.scrollTop = 0;
   }, [view]);
 
   const refresh = useCallback(() => {
@@ -365,6 +367,7 @@ export function Dashboard() {
                 setView({ ...view, target: { ...view.target, region: next } });
               }
             }}
+            onOpenSettings={() => setView({ kind: "tabs", tab: "settings" })}
           />
         ) : null}
 

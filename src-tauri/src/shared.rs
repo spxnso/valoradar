@@ -382,7 +382,15 @@ impl Shared {
         } else {
             assets.client_version.clone()
         };
-        let henrik_key = crate::henrik::load_key(&data_dir);
+        // Mock mode pretends a community-API key is installed, in memory only:
+        // the keyed paths stay exercised (`no-key` still reachable by clearing
+        // it in settings) without writing a fake secret to disk.
+        let stored_key = crate::henrik::load_key(&data_dir);
+        let henrik_key = if mode == "mock" && stored_key.is_empty() {
+            "mock-key".to_string()
+        } else {
+            stored_key
+        };
         let henrik_cache =
             crate::henrik::ReplyCache::load(&data_dir.join(crate::henrik::CACHE_FILE));
         Ok(Self {
