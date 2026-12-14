@@ -78,6 +78,60 @@ pub async fn search_players(
     Ok(crate::players::search(&state.shared(), &query, 12))
 }
 
+/// One finished match: both teams, every player.
+#[tauri::command]
+pub async fn get_match(
+    match_id: String,
+    state: State<'_, AppState>,
+) -> Result<crate::matches::MatchView, String> {
+    Ok(crate::matches::load(&state.shared(), &match_id).await?.view)
+}
+
+/// Global lookup by Riot ID in a region.
+///
+/// Falls back to the local directory when no community key is configured, so a
+/// player the app has already seen still opens without one.
+#[tauri::command]
+pub async fn lookup_player(
+    region: String,
+    name: String,
+    tag: String,
+    state: State<'_, AppState>,
+) -> Result<PlayerProfile, String> {
+    let shared = state.shared();
+    let own = shared.profile();
+    if !own.puuid.is_empty()
+        && own.name.eq_ignore_ascii_case(name.trim())
+        && own.tag.eq_ignore_ascii_case(tag.trim())
+    {
+        return crate::players::self_profile(&shared);
+    }
+    if shared.mode != "mock" && shared.henrik_key().is_empty() {
+        // No key: the local cache is all we have, and saying so is better than
+        // a generic failure.
+        let found = crate::players::search(&shared, &format!("{name}#{tag}"), 1);
+        if let Some(entry) = found.into_iter().next() {
+            return crate::players::fetch(&shared, &entry.puuid).await;
+        }
+        return Err("no-key".to_string());
+    }
+    crate::players::fetch_external(&shared, &region, &name, &tag).await
+}
+
+/// Stores (or clears) the community-API key.
+#[tauri::command]
+pub async fn set_api_key(key: String, state: State<'_, AppState>) -> Result<Meta, String> {
+    let shared = state.shared();
+    let key = key.trim().to_string();
+    if !key.is_empty() && !crate::henrik::key_looks_valid(&key) {
+        return Err("bad-key-format".to_string());
+    }
+    shared
+        .set_henrik_key(&key)
+        .map_err(|err| err.kind().to_string())?;
+    get_meta(state).await
+}
+
 /// Current settings.
 #[tauri::command]
 pub async fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
@@ -128,6 +182,7 @@ pub async fn get_meta(state: State<'_, AppState>) -> Result<Meta, String> {
             .collect(),
         region: settings.region,
         mode: state.0.mode.to_string(),
+        henrik_configured: state.0.mode == "mock" || !state.0.henrik_key().is_empty(),
         version: env!("CARGO_PKG_VERSION").to_string(),
     })
 }

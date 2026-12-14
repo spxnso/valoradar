@@ -180,7 +180,7 @@ impl Outcome {
 }
 
 /// Per-player view of one match.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchDetail {
     /// Match id.

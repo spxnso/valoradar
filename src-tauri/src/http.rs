@@ -113,7 +113,25 @@ fn push_header(out: &mut Vec<u8>, name: &str, value: &str) {
 pub struct Http {
     local: Client,
     assets: Client,
+    external: Client,
     requests: AtomicU64,
+}
+
+/// A JSON reply that keeps the status and the rate-limit headers.
+///
+/// The external stats API answers `404`/`429`/`401` as *data* — "that player does
+/// not exist", "slow down", "your key is wrong" — so the caller needs the status
+/// instead of an opaque transport error.
+#[derive(Debug, Clone)]
+pub struct JsonReply {
+    /// HTTP status.
+    pub status: u16,
+    /// `retry-after` in seconds, when the server sent one.
+    pub retry_after: Option<u64>,
+    /// `x-ratelimit-remaining`, when the server sent one.
+    pub remaining: Option<u64>,
+    /// Decoded body; `Value::Null` when the body was not JSON.
+    pub body: serde_json::Value,
 }
 
 impl Http {
@@ -141,9 +159,21 @@ impl Http {
             .user_agent(USER_AGENT)
             .build()?;
 
+        // Third pool: the optional community stats API. Separate so a slow or
+        // rejecting third party can never starve the loopback or Riot pools.
+        let external = Client::builder()
+            .http1_only()
+            .pool_max_idle_per_host(2)
+            .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .user_agent(USER_AGENT)
+            .build()?;
+
         Ok(Self {
             local,
             assets,
+            external,
             requests: AtomicU64::new(0),
         })
     }
@@ -208,6 +238,43 @@ impl Http {
         self.requests.fetch_add(1, Ordering::Relaxed);
         let url = format!("{}{path}", endpoints::ASSETS_BASE);
         self.send(self.assets.get(url), Scope::Assets, path).await
+    }
+
+    /// `GET` against an external JSON API, keeping the status and the
+    /// rate-limit headers. `headers` are sent verbatim.
+    pub async fn external_get(
+        &self,
+        base: &str,
+        path: &str,
+        headers: &[(&str, String)],
+    ) -> Result<JsonReply> {
+        self.requests.fetch_add(1, Ordering::Relaxed);
+        let mut request = self.external.get(format!("{base}{path}")).header(
+            ACCEPT,
+            HeaderValue::from_str("application/json").map_err(|_| Error::Shape("accept"))?,
+        );
+        for (name, value) in headers {
+            request = request.header(*name, value.as_str());
+        }
+        let response = request.send().await?;
+        let status = response.status().as_u16();
+        let header = |name: &str| -> Option<u64> {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.trim().parse::<u64>().ok())
+        };
+        let retry_after = header("retry-after");
+        let remaining = header("x-ratelimit-remaining");
+        let bytes = response.bytes().await?;
+        let body = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+        Ok(JsonReply {
+            status,
+            retry_after,
+            remaining,
+            body,
+        })
     }
 
     async fn send<T: DeserializeOwned>(

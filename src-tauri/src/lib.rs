@@ -27,9 +27,11 @@ pub mod commands;
 pub mod endpoints;
 pub mod error;
 pub mod gamedata;
+pub mod henrik;
 pub mod hotkey;
 pub mod http;
 pub mod lockfile;
+pub mod matches;
 pub mod mock;
 pub mod modes;
 pub mod overlay_ui;
@@ -64,6 +66,9 @@ pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
             commands::get_game_data,
             commands::get_player_profile,
             commands::search_players,
+            commands::get_match,
+            commands::lookup_player,
+            commands::set_api_key,
             commands::get_diagnostics,
             commands::get_overlay_visible,
             commands::hide_overlay,

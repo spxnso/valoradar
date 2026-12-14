@@ -127,6 +127,31 @@ pub fn glz_host(region_id: &str) -> String {
 /// Base URL of the community static asset API.
 pub const ASSETS_BASE: &str = "https://valorant-api.com";
 
+/// Base URL of the community stats API used for global player search.
+///
+/// Optional and user-keyed: every call is skipped unless the user pasted a key
+/// in settings. See [`henrik`] for the rate-limit contract.
+pub const HENRIK_BASE: &str = "https://api.henrikdev.xyz";
+
+/// Paths of the community stats API. Kept apart from [`path`] because they are
+/// not Riot endpoints and must never be mixed with them.
+pub mod henrik_path {
+    /// Resolves a Riot ID to an account (`name`, `tag`).
+    pub fn account(name: &str, tag: &str) -> String {
+        format!("/valorant/v1/account/{name}/{tag}")
+    }
+
+    /// Current and peak rank plus RR for an account.
+    pub fn mmr(region: &str, name: &str, tag: &str) -> String {
+        format!("/valorant/v2/mmr/{region}/pc/{name}/{tag}")
+    }
+
+    /// Stored matches (agent, map, K/D, HS%) for an account.
+    pub fn stored_matches(region: &str, name: &str, tag: &str) -> String {
+        format!("/valorant/v1/stored-matches/{region}/{name}/{tag}?size=20")
+    }
+}
+
 /// Paths, all rooted so they can be appended to a base URL directly.
 pub mod path {
     /// Own session (Riot ID + PUUID), local API.
@@ -176,6 +201,11 @@ pub mod path {
         format!("/match-details/v1/matches/{match_id}")
     }
 
+    /// Current player card, title and sprays for a PUUID.
+    pub fn player_loadout(puuid: &str) -> String {
+        format!("/personalization/v1/players/{puuid}/playerloadout")
+    }
+
     /// Riot ID resolution for a list of PUUIDs (POST, read-only lookup).
     pub const NAME_SERVICE: &str = "/name-service/v2/players";
 
@@ -191,6 +221,10 @@ pub mod path {
     pub const MAPS: &str = "/v1/maps";
     /// Competitive tier ladder.
     pub const COMPETITIVE_TIERS: &str = "/v1/competitivetiers";
+    /// Player cards (profile art).
+    pub const PLAYER_CARDS: &str = "/v1/playercards";
+    /// Weapons (names + kill icons).
+    pub const WEAPONS: &str = "/v1/weapons";
 }
 
 /// Classic game-scoped lockfile location.

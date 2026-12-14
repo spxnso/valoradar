@@ -248,6 +248,22 @@ pub struct Profile {
     pub win_rate: Option<f64>,
     /// Headshot percentage over the recent games.
     pub hs_pct: Option<f64>,
+    /// Peak tier index, from the seasonal ladder in the MMR payload.
+    pub peak_tier: i64,
+    /// Peak badge URL.
+    pub peak_icon: String,
+    /// Peak badge colour.
+    pub peak_color: String,
+    /// Player card hero art (wide art, the profile backdrop).
+    pub card: String,
+    /// Player card avatar (small art).
+    pub card_small: String,
+    /// Most played agents.
+    pub agents: Vec<crate::players::AgentStat>,
+    /// Most played maps.
+    pub maps: Vec<crate::players::MapStat>,
+    /// Deadliest weapons, from the per-kill weapon data of the stored matches.
+    pub weapons: Vec<crate::players::WeaponStat>,
     /// RR history, oldest first.
     pub rr_history: Vec<RrPoint>,
     /// Recent matches, newest first.
@@ -334,6 +350,10 @@ pub struct Shared {
     pub client_version: RwLock<String>,
     /// Asset fetch problems.
     pub asset_errors: RwLock<Vec<String>>,
+    /// API key for the optional community stats API (empty = disabled).
+    pub henrik_key: RwLock<String>,
+    /// Reply cache of that API, persisted on every successful read.
+    pub henrik_cache: Mutex<crate::henrik::ReplyCache>,
     /// Unix seconds when the process started.
     pub started_at: i64,
     /// Serialises snapshot mutations coming from several tasks.
@@ -362,6 +382,9 @@ impl Shared {
         } else {
             assets.client_version.clone()
         };
+        let henrik_key = crate::henrik::load_key(&data_dir);
+        let henrik_cache =
+            crate::henrik::ReplyCache::load(&data_dir.join(crate::henrik::CACHE_FILE));
         Ok(Self {
             app,
             data_dir,
@@ -390,6 +413,8 @@ impl Shared {
             hotkey_target: AtomicU32::new(hotkey_target),
             client_version: RwLock::new(client_version),
             asset_errors: RwLock::new(Vec::new()),
+            henrik_key: RwLock::new(henrik_key),
+            henrik_cache: Mutex::new(henrik_cache),
             started_at: unix_now(),
             publish_lock: Mutex::new(()),
         })
@@ -430,6 +455,51 @@ impl Shared {
         *write(&self.client_version) = version.clone();
         if let Ok(mut assets) = self.assets.write() {
             assets.client_version = version;
+        }
+    }
+
+    /// Current community-API key (empty when the user never added one).
+    pub fn henrik_key(&self) -> String {
+        read(&self.henrik_key).clone()
+    }
+
+    /// Replaces and persists the key.
+    pub fn set_henrik_key(&self, key: &str) -> crate::error::Result<()> {
+        crate::henrik::save_key(&self.data_dir, key)?;
+        *write(&self.henrik_key) = key.trim().to_string();
+        // A different key means a different quota: drop the cached replies so
+        // the next lookup is answered by the server, not by stale data.
+        if let Ok(mut cache) = self.henrik_cache.lock() {
+            cache.entries.clear();
+            cache.save(&self.data_dir.join(crate::henrik::CACHE_FILE));
+        }
+        Ok(())
+    }
+
+    /// Reads a cached community-API reply.
+    pub fn henrik_cached(
+        &self,
+        doc: crate::henrik::Doc,
+        region: &str,
+        name: &str,
+        tag: &str,
+    ) -> Option<serde_json::Value> {
+        let cache = self.henrik_cache.lock().ok()?;
+        crate::henrik::peek(&cache, doc, region, name, tag)
+    }
+
+    /// Stores a community-API reply and persists the cache.
+    pub fn henrik_store(
+        &self,
+        doc: crate::henrik::Doc,
+        region: &str,
+        name: &str,
+        tag: &str,
+        value: serde_json::Value,
+    ) {
+        if let Ok(mut cache) = self.henrik_cache.lock() {
+            cache.put(doc, region, name, tag, value, unix_now());
+            cache.save(&self.data_dir.join(crate::henrik::CACHE_FILE));
         }
     }
 
@@ -989,6 +1059,8 @@ pub struct Meta {
     pub mode: String,
     /// App version.
     pub version: String,
+    /// True when a community-API key is stored (global search is on).
+    pub henrik_configured: bool,
 }
 
 /// One region choice in the settings screen.

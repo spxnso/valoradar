@@ -11,6 +11,9 @@ use std::time::Duration;
 
 use serde_json::json;
 
+use std::collections::BTreeMap;
+
+use crate::matches::{MatchPlayer, MatchRecord, MatchTeam, MatchView};
 use crate::modes;
 use crate::players::{AgentStat, MapStat, PlayerProfile};
 use crate::roster::{RosterPlayer, Team};
@@ -496,6 +499,271 @@ fn share(headshots: u32, bodyshots: u32, legshots: u32) -> Option<f64> {
     Some((f64::from(headshots) * 1000.0 / f64::from(total)).round() / 10.0)
 }
 
+/// Mock of the community stats API, behind the same trait as the real client.
+///
+/// It answers with documents shaped exactly like the live API, so `--mock` runs
+/// the production parsers and the production page code. The fake world carries
+/// the cases the UI must survive: a long history, a brand-new account, an
+/// unknown Riot ID and a rate-limited lookup.
+pub struct MockProvider;
+
+/// Names that trigger a specific failure, so every branch is reachable in mock.
+const MOCK_NOT_FOUND: [&str; 2] = ["ghost", "missing"];
+/// A lookup that hits the rate limit.
+const MOCK_RATE_LIMITED: &str = "ratelimit";
+/// An account with no matches at all.
+const MOCK_EMPTY: &str = "newbie";
+
+impl MockProvider {
+    fn answer(
+        doc: crate::henrik::Doc,
+        region: &str,
+        name: &str,
+        tag: &str,
+    ) -> crate::henrik::ProviderReply {
+        let lower = name.trim().to_ascii_lowercase();
+        if MOCK_NOT_FOUND.contains(&lower.as_str()) {
+            return Err(crate::henrik::ProviderError::NotFound);
+        }
+        if lower == MOCK_RATE_LIMITED {
+            return Err(crate::henrik::ProviderError::RateLimited { retry_after: 2 });
+        }
+        let puuid = format!("mock-ext-{}", seed_for(&format!("{lower}#{tag}")));
+        match doc {
+            crate::henrik::Doc::Account => Ok(json!({
+                "status": 200,
+                "data": {
+                    "puuid": puuid,
+                    "name": name,
+                    "tag": tag,
+                    "region": region,
+                    "account_level": 60 + (seed_for(&lower) % 300) as i64,
+                    "card": {"id": ""}
+                }
+            })),
+            crate::henrik::Doc::Mmr => {
+                let tier = 6 + (seed_for(&lower) % 18) as i64;
+                Ok(json!({
+                    "status": 200,
+                    "data": {
+                        "current_data": {
+                            "currenttier": tier,
+                            "currenttierpatched": format!("Tier {tier}"),
+                            "ranking_in_tier": (seed_for(&lower) % 100) as i64,
+                            "mmr_change_to_last_game": 17
+                        },
+                        "highest_rank": {"tier": (tier + 3).min(27), "patched_tier": ""},
+                        "by_season": {"mock": {"wins": (seed_for(&lower) % 40) as i64}}
+                    }
+                }))
+            }
+            crate::henrik::Doc::Matches => {
+                let count = if lower == MOCK_EMPTY {
+                    0
+                } else {
+                    8 + (seed_for(&lower) % 13) as usize
+                };
+                let agents = agent_pool();
+                let mut rng = Lcg(seed_for(&lower));
+                let mut data = Vec::with_capacity(count);
+                for index in 0..count {
+                    let map = MAPS[index % MAPS.len()];
+                    let agent = agents
+                        .get(index % agents.len().max(1))
+                        .cloned()
+                        .unwrap_or_default();
+                    let kills = rng.range(6, 30) as u32;
+                    let deaths = rng.range(8, 22) as u32;
+                    let total = rng.range(40, 90) as u32;
+                    let head =
+                        (f64::from(total) * rng.range(1500, 4200) as f64 / 10_000.0).round() as u32;
+                    let red = if index % 3 == 0 { 11 } else { 13 };
+                    let blue = if index % 3 == 0 { 13 } else { 9 };
+                    data.push(json!({
+                        "meta": {
+                            "id": format!("{puuid}-m{index:02}"),
+                            "map": {"name": map.1},
+                            "mode": "Competitive",
+                            "mode_id": "competitive",
+                            "started_at": unix_now() - (index as i64 + 1) * 7_200
+                        },
+                        "stats": {
+                            "team": "red",
+                            "kills": kills,
+                            "deaths": deaths,
+                            "assists": rng.range(0, 9) as u32,
+                            "shots": {"head": head, "body": total - head, "leg": 2},
+                            "character": {"id": agent.uuid, "name": agent.name}
+                        },
+                        "teams": {"red": red, "blue": blue}
+                    }));
+                }
+                Ok(json!({"status": 200, "data": data}))
+            }
+        }
+    }
+}
+
+impl crate::henrik::StatsProvider for MockProvider {
+    fn account<'a>(
+        &'a self,
+        region: &'a str,
+        name: &'a str,
+        tag: &'a str,
+    ) -> crate::henrik::BoxFut<'a, crate::henrik::ProviderReply> {
+        Box::pin(async move { Self::answer(crate::henrik::Doc::Account, region, name, tag) })
+    }
+
+    fn mmr<'a>(
+        &'a self,
+        region: &'a str,
+        name: &'a str,
+        tag: &'a str,
+    ) -> crate::henrik::BoxFut<'a, crate::henrik::ProviderReply> {
+        Box::pin(async move { Self::answer(crate::henrik::Doc::Mmr, region, name, tag) })
+    }
+
+    fn matches<'a>(
+        &'a self,
+        region: &'a str,
+        name: &'a str,
+        tag: &'a str,
+    ) -> crate::henrik::BoxFut<'a, crate::henrik::ProviderReply> {
+        Box::pin(async move { Self::answer(crate::henrik::Doc::Matches, region, name, tag) })
+    }
+}
+
+/// Builds a full match page for the `--mock` build.
+///
+/// The id carries the owner (`{puuid}-match-{NN}`), so any profile's rows open a
+/// page where that player sits on the blue side with four generated team-mates
+/// and five readable opponents.
+pub fn match_record(shared: &Arc<Shared>, match_id: &str) -> Result<MatchRecord, String> {
+    if !match_id.contains("-match-") {
+        return Err("not-found".to_string());
+    }
+    let (owner, index) = match_id
+        .rsplit_once("-match-")
+        .map(|(owner, index)| (owner.to_string(), index.parse::<usize>().unwrap_or(0)))
+        .unwrap_or_default();
+    let assets = shared.assets();
+    let agents = agent_pool();
+    let mut rng = Lcg(seed_for(match_id));
+    let map = MAPS[index % MAPS.len()];
+    let own = shared.profile();
+    let blue_won = index % 3 != 0;
+
+    let mut teams = Vec::with_capacity(2);
+    for (side, won) in [(0usize, blue_won), (1usize, !blue_won)] {
+        let mut players = Vec::with_capacity(5);
+        for slot in 0..5 {
+            let is_self = side == 0 && slot == 0;
+            let agent = agents
+                .get((side * 5 + slot) % agents.len().max(1))
+                .cloned()
+                .unwrap_or_default();
+            let kills = if is_self {
+                18 + rng.range(0, 8) as u32
+            } else {
+                rng.range(6, 26) as u32
+            };
+            let deaths = rng.range(8, 20) as u32;
+            let total = rng.range(40, 90) as u32;
+            let head = (f64::from(total) * rng.range(1600, 4200) as f64 / 10_000.0).round() as u32;
+            let tier = if is_self {
+                own.rank_tier
+            } else {
+                (3 + rng.range(0, 21)).clamp(0, 26)
+            };
+            let rank = assets.tier(tier);
+            let (name, tag) = if is_self {
+                (own.name.clone(), own.tag.clone())
+            } else {
+                (
+                    NAMES[(side * 5 + slot) % NAMES.len()].to_string(),
+                    TAGS[(side + slot) % TAGS.len()].to_string(),
+                )
+            };
+            players.push(MatchPlayer {
+                puuid: if is_self {
+                    owner.clone()
+                } else {
+                    player_puuid(side * 5 + slot)
+                },
+                name,
+                tag,
+                incognito: false,
+                agent_id: agent.uuid.clone(),
+                agent: agent.name.clone(),
+                agent_icon: agent.icon.clone(),
+                card: String::new(),
+                rank_tier: tier,
+                rank_name: rank.name.clone(),
+                rank_icon: rank.icon.clone(),
+                rank_color: rank.color.clone(),
+                level: Some(60 + rng.range(0, 300)),
+                kills,
+                deaths,
+                assists: rng.range(0, 9) as u32,
+                kd: crate::players::kd(kills, deaths),
+                hs_pct: share(head, total.saturating_sub(head), 0),
+                acs: Some(120 + rng.range(0, 160) as u32),
+                damage: Some(2_400 + rng.range(0, 900) as u32),
+                is_self,
+            });
+        }
+        players.sort_by_key(|player| std::cmp::Reverse(player.acs.unwrap_or_default()));
+        teams.push(MatchTeam {
+            team_id: if side == 0 { "Blue" } else { "Red" }.to_string(),
+            title: if side == 0 {
+                "your team".to_string()
+            } else {
+                "enemy team".to_string()
+            },
+            won,
+            rounds: if won { 13 } else { 10 },
+            ally: side == 0,
+            players,
+        });
+    }
+
+    let own_rounds = teams[0].rounds;
+    let other_rounds = teams[1].rounds;
+    let view = MatchView {
+        match_id: match_id.to_string(),
+        map_id: map.0.to_string(),
+        map: map.1.to_string(),
+        splash: assets
+            .map_asset(map.0)
+            .map(|map| map.splash.clone())
+            .unwrap_or_default(),
+        queue: "competitive".to_string(),
+        mode: "Competitive".to_string(),
+        started_at: unix_now() - (index as i64 + 1) * 3_000,
+        outcome: if blue_won { "win" } else { "loss" }.to_string(),
+        score: format!("{own_rounds}-{other_rounds}"),
+        ranked: true,
+        teams,
+        fetched_at: unix_now(),
+    };
+
+    let mut weapons = BTreeMap::new();
+    for (weapon, kills) in [
+        ("vandal", 9u32),
+        ("phantom", 6),
+        ("operator", 3),
+        ("sheriff", 1),
+    ] {
+        weapons.insert(weapon.to_string(), kills);
+    }
+
+    Ok(MatchRecord {
+        view,
+        self_row: None,
+        weapons,
+    })
+}
+
 /// Builds a player profile page from the mock data, for any mock PUUID.
 pub fn player_profile(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile, String> {
     if puuid.is_empty() {
@@ -648,11 +916,47 @@ pub fn player_profile(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile
         recent_matches: matches,
         agents: agents_rollup,
         maps: maps_rollup,
+        weapons: mock_weapons(&assets),
+        card: String::new(),
+        card_wide: String::new(),
+        peak_tier: rank.peak.max(tier),
+        peak_icon: assets.tier(rank.peak.max(tier)).icon,
+        peak_color: assets.tier(rank.peak.max(tier)).color,
+        source: "riot".to_string(),
+        region: "eu".to_string(),
         updated_at: unix_now(),
         is_self: puuid == OWN_PUUID,
     };
     crate::shared::write(&shared.player_profiles).insert(puuid.to_string(), profile.clone());
     Ok(profile)
+}
+
+/// A believable weapon list, drawn from the weapon table the assets carry.
+fn mock_weapons(assets: &crate::assets::Assets) -> Vec<crate::players::WeaponStat> {
+    let mut out: Vec<crate::players::WeaponStat> = assets
+        .weapons
+        .values()
+        .filter(|weapon| {
+            matches!(
+                weapon.category.as_str(),
+                "EEquippableCategory::Rifle"
+                    | "EEquippableCategory::Sniper"
+                    | "EEquippableCategory::Sidearm"
+                    | "EEquippableCategory::Heavy"
+            )
+        })
+        .take(5)
+        .enumerate()
+        .map(|(index, weapon)| crate::players::WeaponStat {
+            weapon_id: weapon.uuid.clone(),
+            name: weapon.name.clone(),
+            icon: weapon.icon.clone(),
+            kills: 60u32.saturating_sub(index as u32 * 11),
+            share: 100.0 - index as f64 * 15.0,
+        })
+        .collect();
+    out.sort_by_key(|weapon| std::cmp::Reverse(weapon.kills));
+    out
 }
 
 /// Seeds stats for every mock player at once (manual refresh in mock mode).
@@ -708,6 +1012,34 @@ mod tests {
         assert_eq!(players[NO_STATS_SLOT].name, NAMES[NO_STATS_SLOT]);
         assert_eq!(players[0].party_id, players[1].party_id);
         assert!(players[0].party_id.starts_with("mock-party"));
+    }
+
+    #[test]
+    fn the_mock_provider_covers_every_search_outcome() {
+        use crate::henrik::{call, Doc, ProviderError};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let provider = MockProvider;
+        let run =
+            |doc, name: &'static str| runtime.block_on(call(&provider, doc, "eu", name, "0001"));
+        assert!(run(Doc::Account, "Vex").is_ok());
+        assert_eq!(run(Doc::Account, "ghost"), Err(ProviderError::NotFound));
+        assert_eq!(
+            run(Doc::Account, "ratelimit"),
+            Err(ProviderError::RateLimited { retry_after: 2 })
+        );
+        // A brand-new account resolves and reports an empty match list: the page
+        // then shows empty states rather than an error.
+        let matches = run(Doc::Matches, "newbie").expect("document");
+        assert_eq!(matches["data"].as_array().map(Vec::len), Some(0));
+        let populated = run(Doc::Matches, "Vex").expect("document");
+        assert!(!populated["data"].as_array().expect("array").is_empty());
+        // Every generated document goes through the production parsers.
+        let parsed = crate::henrik::parse_stored_matches(&populated);
+        assert!(parsed.iter().all(|entry| !entry.id.is_empty()));
+        assert!(parsed.iter().any(|entry| entry.outcome.is_decided()));
     }
 
     #[test]

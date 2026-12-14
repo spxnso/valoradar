@@ -99,6 +99,41 @@ pub fn map_name(assets: &Assets, raw: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Resolves a player card uuid. Card ids are plain uuids in the payload
+/// (sometimes upper-cased), so the lookup is case-insensitive.
+pub fn card(assets: &Assets, raw: &str) -> crate::assets::Card {
+    let alias = key(raw);
+    if alias.is_empty() {
+        return crate::assets::Card::default();
+    }
+    if let Some(found) = assets.cards.get(&alias) {
+        return found.clone();
+    }
+    assets
+        .cards
+        .values()
+        .find(|card| card.uuid.eq_ignore_ascii_case(&alias))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Resolves a weapon uuid, as carried by `finishingDamage.damageItem`.
+pub fn weapon(assets: &Assets, raw: &str) -> crate::assets::Weapon {
+    let alias = key(raw);
+    if alias.is_empty() {
+        return crate::assets::Weapon::default();
+    }
+    if let Some(found) = assets.weapons.get(&alias) {
+        return found.clone();
+    }
+    assets
+        .weapons
+        .values()
+        .find(|weapon| weapon.uuid.eq_ignore_ascii_case(&alias))
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// Tier view through the same module so every surface formats ranks alike.
 pub fn tier(assets: &Assets, tier: i64) -> Tier {
     assets.tier(tier)

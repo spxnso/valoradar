@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::http::RiotAuth;
 use crate::shared::{read, MatchRow, Shared};
 use crate::stats::{self, MatchDetail, RrPoint};
+use crate::util::json_path;
 use crate::util::unix_now;
 
 /// Matches shown in the dashboard history.
@@ -135,28 +136,58 @@ async fn refresh_inner(shared: &Arc<Shared>) -> Result<()> {
         }
     };
 
-    let mut details: Vec<MatchDetail> = Vec::with_capacity(ids.len());
-    for (match_id, _) in ids.iter().take(HISTORY_LEN) {
-        let path = endpoints::path::match_details(match_id);
-        // Match details are served by the player-data host.
-        match shared.http.pd_get::<Value>(&region, &path, &auth).await {
-            Ok(value) => {
-                if let Some(detail) = stats::parse_match_details(&value, &puuid) {
-                    details.push(detail);
-                }
-            }
-            Err(err) => {
-                // A single unavailable match must not fail the whole profile.
-                if err.is_unauthorized() {
-                    return Err(err);
-                }
-            }
+    // Incremental: the match store answers for anything already seen, so a
+    // refresh only pays for the matches played since the last one.
+    let wanted: Vec<String> = ids
+        .iter()
+        .take(HISTORY_LEN)
+        .map(|(match_id, _)| match_id.clone())
+        .collect();
+    let records = crate::matches::load_many(shared, &wanted).await;
+    let details: Vec<MatchDetail> = records
+        .iter()
+        .filter_map(|record| record.self_row.clone())
+        .collect();
+
+    // The current player card changes independently of rank, so it is read from
+    // the loadout endpoint; when that is unavailable the card of the newest
+    // stored match still gives the hero real art.
+    let card_id = match shared
+        .http
+        .pd_get::<Value>(&region, &endpoints::path::player_loadout(&puuid), &auth)
+        .await
+    {
+        Ok(value) => json_path(&value, &["Identity", "PlayerCardID"])
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        Err(err) => {
+            eprintln!("valoradar: player card unavailable: {err}");
+            String::new()
         }
-    }
+    };
+    let assets = shared.assets();
+    let fallback_card = records
+        .iter()
+        .flat_map(|record| record.view.teams.iter())
+        .flat_map(|team| team.players.iter())
+        .find(|player| player.is_self)
+        .map(|player| player.card.clone())
+        .unwrap_or_default();
+    let card = {
+        let resolved = assets.card(&card_id);
+        if resolved.small.is_empty() && resolved.wide.is_empty() {
+            assets.card(&fallback_card)
+        } else {
+            resolved
+        }
+    };
+    let weapons = crate::players::weapon_rollup(&records, &assets);
+    let agents = crate::players::agent_rollup(&details, &assets);
+    let maps = crate::players::map_rollup(&details, &assets);
 
     let recent = stats::aggregate(&details, RECENT_LEN);
     shared.cache.put_recent(&puuid, recent.clone(), unix_now());
-    let assets = shared.assets();
     let rows: Vec<MatchRow> = details
         .iter()
         .map(|detail| to_row(detail, &assets, &rr_history))
@@ -175,6 +206,14 @@ async fn refresh_inner(shared: &Arc<Shared>) -> Result<()> {
         profile.rr = rank.rr_known.then_some(rank.rr);
         profile.rr_delta = (rank.delta_known && rank.delta != 0).then_some(rank.delta);
         profile.peak_name = assets.tier(rank.peak).name;
+        profile.peak_tier = rank.peak;
+        profile.peak_icon = assets.tier(rank.peak).icon;
+        profile.peak_color = assets.tier(rank.peak).color;
+        profile.card = card.wide.clone();
+        profile.card_small = card.small.clone();
+        profile.agents = agents.clone();
+        profile.maps = maps.clone();
+        profile.weapons = weapons.clone();
         profile.wins = rank.wins;
         profile.kd = recent.kd();
         profile.win_rate = recent.win_rate();

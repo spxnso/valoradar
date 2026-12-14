@@ -1,9 +1,10 @@
 //! Static assets from valorant-api.com (no API key required).
 //!
-//! Three documents are fetched once per 24h and cached on disk:
-//! `/v1/agents` (icons), `/v1/competitivetiers` (rank names + badges) and
-//! `/v1/maps` (map names). The client version used for `X-Riot-ClientVersion`
-//! comes from `/v1/version`.
+//! Five documents are fetched once per 24h and cached on disk:
+//! `/v1/agents` (icons), `/v1/competitivetiers` (rank names + badges),
+//! `/v1/maps` (names + splashes), `/v1/playercards` (profile art) and
+//! `/v1/weapons` (kill icons). The client version used for
+//! `X-Riot-ClientVersion` comes from `/v1/version`.
 //!
 //! Everything degrades: with no cache and no network the app still runs and
 //! shows rank names from a built-in fallback table with no badge images.
@@ -25,7 +26,9 @@ pub const ASSET_TTL_SECS: i64 = 24 * 60 * 60;
 /// v2: the agent table now stores **every** entry from `/v1/agents`, including
 /// the non-playable clones (Ability Draft Arena reports one as `characterId`).
 /// A v1 file holds only playable agents, so it is discarded rather than reused.
-const SCHEMA: u32 = 2;
+/// v3: player cards and weapons were added; older files lack them, so they are
+/// rebuilt once rather than served with empty hero art.
+const SCHEMA: u32 = 3;
 
 /// One playable agent.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -68,6 +71,32 @@ pub struct MapAsset {
     pub key: String,
 }
 
+/// One player card: the art behind the profile hero.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Card {
+    /// Card uuid, as carried by `PlayerIdentity.PlayerCardID`.
+    pub uuid: String,
+    /// Square avatar art (`smallArt`).
+    pub small: String,
+    /// Wide hero art (`wideArt`), falling back to `largeArt`.
+    pub wide: String,
+}
+
+/// One weapon, used by the "top weapons" roll-up.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Weapon {
+    /// Weapon uuid, as carried by `finishingDamage.damageItem`.
+    pub uuid: String,
+    /// Display name, e.g. `Vandal`.
+    pub name: String,
+    /// Kill-feed icon (white silhouette).
+    pub icon: String,
+    /// Category, e.g. `EEquippableCategory::Rifle`.
+    pub category: String,
+}
+
 /// Everything static the UI needs.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -82,6 +111,10 @@ pub struct Assets {
     pub tiers: Vec<Tier>,
     /// Maps by uuid.
     pub maps: BTreeMap<String, MapAsset>,
+    /// Player cards by uuid.
+    pub cards: BTreeMap<String, Card>,
+    /// Weapons by uuid.
+    pub weapons: BTreeMap<String, Weapon>,
 }
 
 impl Assets {
@@ -121,6 +154,16 @@ impl Assets {
     /// Full map record (name + splash), when the id resolves.
     pub fn map_asset(&self, raw: &str) -> Option<&MapAsset> {
         crate::gamedata::map(self, raw)
+    }
+
+    /// Player card art for a card uuid; empty strings when unknown.
+    pub fn card(&self, raw: &str) -> Card {
+        crate::gamedata::card(self, raw)
+    }
+
+    /// Weapon name + icon for a weapon uuid; empty strings when unknown.
+    pub fn weapon(&self, raw: &str) -> Weapon {
+        crate::gamedata::weapon(self, raw)
     }
 }
 
@@ -294,6 +337,74 @@ pub fn parse_maps(value: &Value) -> BTreeMap<String, MapAsset> {
     maps
 }
 
+/// Parses `/v1/playercards`.
+///
+/// Only the three art URLs are kept: the document carries 1 000+ cards with
+/// themes and asset paths the UI never renders, and this table is written to
+/// disk on every asset refresh.
+pub fn parse_cards(value: &Value) -> BTreeMap<String, Card> {
+    let mut cards = BTreeMap::new();
+    let Some(list) = value.get("data").and_then(Value::as_array) else {
+        return cards;
+    };
+    for entry in list {
+        let Some(uuid) = json_str(entry, "uuid") else {
+            continue;
+        };
+        let clean = |field: &str| -> String {
+            json_str(entry, field)
+                .unwrap_or_default()
+                .replace("http://", "https://")
+        };
+        let wide = clean("wideArt");
+        let wide = if wide.is_empty() {
+            clean("largeArt")
+        } else {
+            wide
+        };
+        let mut small = clean("smallArt");
+        if small.is_empty() {
+            small = clean("displayIcon");
+        }
+        if small.is_empty() && wide.is_empty() {
+            continue;
+        }
+        cards.insert(uuid.clone(), Card { uuid, small, wide });
+    }
+    cards
+}
+
+/// Parses `/v1/weapons`, keyed by the uuid `finishingDamage.damageItem` uses.
+pub fn parse_weapons(value: &Value) -> BTreeMap<String, Weapon> {
+    let mut weapons = BTreeMap::new();
+    let Some(list) = value.get("data").and_then(Value::as_array) else {
+        return weapons;
+    };
+    for entry in list {
+        let Some(uuid) = json_str(entry, "uuid") else {
+            continue;
+        };
+        let Some(name) = json_str(entry, "displayName").filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        let icon = json_str(entry, "displayIcon")
+            .or_else(|| json_str(entry, "killStreamIcon"))
+            .unwrap_or_default()
+            .replace("http://", "https://");
+        let category = json_str(entry, "category").unwrap_or_default();
+        weapons.insert(
+            uuid.clone(),
+            Weapon {
+                uuid,
+                name,
+                icon,
+                category,
+            },
+        );
+    }
+    weapons
+}
+
 fn normalize_color(raw: Option<&str>) -> &'static str {
     // The API writes colours without a leading '#'; map the handful it uses to
     // static strings so no allocation is needed at render time.
@@ -359,16 +470,18 @@ pub struct AssetFetch {
     pub errors: Vec<String>,
 }
 
-/// Fetches version, agents, tiers and maps concurrently.
+/// Fetches version, agents, tiers, maps, cards and weapons concurrently.
 ///
 /// Partial failures are tolerated: a lobby with rank names but no agent icons is
 /// far better than no lobby at all.
 pub async fn fetch(http: &Http) -> AssetFetch {
-    let (version, agents, tiers, maps) = tokio::join!(
+    let (version, agents, tiers, maps, cards, weapons) = tokio::join!(
         http.assets_get::<Value>(endpoints::path::VERSION),
         http.assets_get::<Value>(endpoints::path::AGENTS),
         http.assets_get::<Value>(endpoints::path::COMPETITIVE_TIERS),
         http.assets_get::<Value>(endpoints::path::MAPS),
+        http.assets_get::<Value>(endpoints::path::PLAYER_CARDS),
+        http.assets_get::<Value>(endpoints::path::WEAPONS),
     );
 
     let mut errors = Vec::new();
@@ -395,6 +508,14 @@ pub async fn fetch(http: &Http) -> AssetFetch {
     match maps {
         Ok(value) => assets.maps = parse_maps(&value),
         Err(err) => errors.push(format!("maps: {}", err.kind())),
+    }
+    match cards {
+        Ok(value) => assets.cards = parse_cards(&value),
+        Err(err) => errors.push(format!("cards: {}", err.kind())),
+    }
+    match weapons {
+        Ok(value) => assets.weapons = parse_weapons(&value),
+        Err(err) => errors.push(format!("weapons: {}", err.kind())),
     }
 
     if assets.is_populated() {
@@ -582,5 +703,50 @@ mod tests {
             ..Assets::default()
         };
         assert!(!assets.is_fresh(unix_now()));
+    }
+
+    #[test]
+    fn parses_player_cards_with_art_fallbacks() {
+        let value: Value = serde_json::from_str(
+            r#"{"data":[
+              {"uuid":"c1","displayName":"Dayglo","smallArt":"http://x/small.png",
+               "wideArt":"http://x/wide.png","largeArt":"http://x/large.png"},
+              {"uuid":"c2","displayName":"Old","smallArt":"","displayIcon":"http://x/icon.png",
+               "wideArt":"","largeArt":"http://x/large2.png"},
+              {"uuid":"c3","displayName":"Nothing"}
+            ]}"#,
+        )
+        .unwrap();
+        let cards = parse_cards(&value);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards["c1"].small, "https://x/small.png");
+        assert_eq!(cards["c1"].wide, "https://x/wide.png");
+        // A card that only ships largeArt still gets a hero image, and
+        // displayIcon stands in for the avatar.
+        assert_eq!(cards["c2"].wide, "https://x/large2.png");
+        assert_eq!(cards["c2"].small, "https://x/icon.png");
+    }
+
+    #[test]
+    fn parses_weapons_by_uuid() {
+        let value: Value = serde_json::from_str(
+            r#"{"data":[
+              {"uuid":"9c82e19d-4575-0200-1a81-3eacf00cf872","displayName":"Vandal",
+               "category":"EEquippableCategory::Rifle",
+               "displayIcon":"http://media/vandal.png"},
+              {"uuid":"no-name","displayName":""}
+            ]}"#,
+        )
+        .unwrap();
+        let weapons = parse_weapons(&value);
+        assert_eq!(weapons.len(), 1);
+        assert_eq!(
+            weapons["9c82e19d-4575-0200-1a81-3eacf00cf872"].name,
+            "Vandal"
+        );
+        assert_eq!(
+            weapons["9c82e19d-4575-0200-1a81-3eacf00cf872"].icon,
+            "https://media/vandal.png"
+        );
     }
 }
