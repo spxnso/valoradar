@@ -872,6 +872,20 @@ Fixing it needs tighter 16-row geometry (~21 px rows) or a scrolling list, and
 both touch the Rust height budget and its tests — left out of this chunk on
 purpose, recorded under Next.
 
+**Follow-up, same day: the badge was invisible in the arena.** The user was
+mid-match in Ability Draft Arena — `K · K/D · HS`, no badge — and reported the
+icon missing. The row only rendered a badge when `gameMode.ranked` was true, a
+rule inherited from the chunk-5 spec ("hide the rank badge in modes without
+ranks, e.g. Deathmatch"). The live payload disproved that premise: every arena
+player carried a tier (`Silver 3`, `Platinum 2`, `Diamond 1`, …, badge icon
+present). A tier is a property of the *player*, not of the queue, so the badge
+now renders whenever the tier is known, in every mode, while the **RR column**
+stays mode-gated and the own-row RR delta stays ranked-only. Only a ranked queue
+still spends a muted dash on a tier Riot has not reported yet; an unranked queue
+renders nothing in that slot — no phantom dash, and no shift, because the badge
+lives inside the name cell. Mock deathmatch now shows nine badges in a ten-row
+lobby; Echo has no reported tier and correctly shows nothing.
+
 **Checks.** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
 `cargo test --lib` → 184 passing; `pnpm exec tsc --noEmit`; `pnpm build`
 → 93.18 kB gzip JS, 9.37 kB gzip CSS; `pnpm tauri build` release exe relaunched.

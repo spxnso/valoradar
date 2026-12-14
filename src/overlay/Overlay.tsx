@@ -92,7 +92,7 @@ interface RowProps {
   /** `null` renders an empty slot (player not known yet). */
   player: PlayerView | null;
   columns: StatColumn[];
-  /** Inline rank badge beside the name; off in modes without a ladder. */
+  /** True in ranked queues: the only place a missing tier renders a dash. */
   showRank: boolean;
 }
 
@@ -153,8 +153,12 @@ const PlayerRow = memo(function PlayerRow({ player, columns, showRank }: RowProp
         <span className="vr-name__text">{name || <Dash />}</span>
         {/* The badge rides beside the Riot ID, the way the client pairs the
             rank icon with a name. It is inlined rather than given its own
-            column so it can never be read as belonging to the RR cell. */}
-        {showRank && player ? (
+            column so it can never be read as belonging to the RR cell.
+            A tier is a property of the player, not of the queue: deathmatch
+            and the arena lobbies report no RR column but their players are
+            still ranked, so the badge shows there too. Only a *ranked* queue
+            spends a dash on a tier Riot has not reported yet. */}
+        {player ? (
           known ? (
             <RankBadge
               tier={player.rankTier}
@@ -163,11 +167,11 @@ const PlayerRow = memo(function PlayerRow({ player, columns, showRank }: RowProp
               name={player.rankName}
               size={18}
             />
-          ) : (
+          ) : showRank ? (
             <span className="vr-badge-dash">
               <Dash />
             </span>
-          )
+          ) : null
         ) : null}
         {delta ? (
           <em
