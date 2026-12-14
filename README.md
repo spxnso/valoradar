@@ -24,7 +24,10 @@ to be near zero.
 
 * **Hold-to-look overlay** (default Tab, rebindable): all 10 players appear while
   the scoreboard key is held and vanish when it is released, exactly like the
-  game's own scoreboard. Agent portrait, Riot ID, rank badge + RR, account level,
+  game's own scoreboard. The key only works while VALORANT owns the foreground
+  (Win32 `GetForegroundWindow`, title + window class), and the panel disappears the
+  instant the game loses focus — alt-tabbing never leaves it floating over the
+  desktop. Agent portrait, Riot ID, rank badge + RR, account level,
   K/D over the last five games and win rate, allies above and enemies below. An
   incognito opponent has no Riot ID, so the agent they locked is shown instead.
 * Dashboard with your own profile: a player-card hero, current and peak rank
@@ -41,6 +44,12 @@ to be near zero.
   (Settings → Global search); without one, search still filters the players you
   have already met. Responses are cached, `429` backs off, and any failure shows a
   readable state instead of an empty page.
+* **Store page**: the four daily offers, the featured bundle with its timer and
+  the Night Market when Riot is running one, each with skin art, VP price, a
+  discount marker and an "Owned" state resolved from your entitlements. The
+  storefront is cached until Riot's own rotation timer runs out, so reopening the
+  page inside a rotation costs zero requests; with the client closed the page says
+  so instead of showing an empty shell.
 * Region selection (EU / NA / AP / KR / BR / LATAM / PBE), overlay on/off,
   scoreboard key, click-through on/off, screen corner, poll intervals.
 * Persistent per-PUUID cache: meeting the same player again costs zero requests.
@@ -58,7 +67,10 @@ Valoradar is passive:
 * it never reads or writes game process memory, never injects code, never sends
   input to the game;
 * it has no auto-accept, auto-pick or any other gameplay automation;
-* `unsafe` is forbidden crate-wide (`#![forbid(unsafe_code)]`).
+* `unsafe` is denied crate-wide (`#![deny(unsafe_code)]`) with one documented
+  exception: `src-tauri/src/focus.rs` reads the foreground window title and class
+  through three Win32 getters and installs a `EVENT_SYSTEM_FOREGROUND` hook. It
+  opens no handle to the game, reads no memory and writes nothing.
 
 Everything it does is what the game client already exposes to any local process
 that can read the lockfile.
@@ -161,6 +173,8 @@ destroyed when the phase changes back.
 | `players` | any player's profile: fetch, roll-ups, Riot ID search |
 | `henrik` | community stats provider behind a trait: key, reply cache, retry/backoff |
 | `profile` | own profile, RR curve, match history |
+| `store` | storefront offers, featured bundle, Night Market, ownership, rotation cache |
+| `focus` | Win32 foreground gate: the overlay only exists over the game window |
 | `settings` | persisted user settings |
 | `shared` | snapshot/profile state, overlay visibility, diagnostics |
 | `mock` | deterministic fake data for `--mock` |
@@ -201,11 +215,20 @@ Design rules (enforced in review, see `AGENTS.md`):
 * **Passive key observation:** `hotkey` installs one `WH_KEYBOARD_LL` hook that
   returns `CallNextHookEx`, so VALORANT still receives every keystroke — the game's
   own scoreboard keeps working and nothing is ever synthesized.
+* **Foreground gate:** one `GetForegroundWindow` per key press (two stack buffers,
+  no allocation) plus a `EVENT_SYSTEM_FOREGROUND` hook that fires only when the
+  foreground window changes. Nothing polls, and no handle to the game is opened.
+* **Store:** three `GET`s per rotation, then served from
+  `%APPDATA%pp.valoradar.desktop\store.json` until Riot's
+  `SingleItemOffersRemainingDurationInSeconds` expires. The countdown is one
+  memoised component that pauses while the window is hidden.
+* **Current match tab:** rendered only while the phase is agent select or in a
+  match, so a finished game can never leave a stale scoreboard on screen.
 * **Two HTTP clients for the whole process**, keep-alive reuse, TLS verification
   disabled only for `127.0.0.1`.
 
 Budget: JS+CSS bundle under 200 KB gzipped, release binary + resources well under
-15 MB. Actual values: **87.4 KB JS + 7.2 KB CSS gzipped** (React + app code, and
+15 MB. Actual values: **93.2 KB JS + 9.3 KB CSS gzipped** (React + app code, and
 six self-hosted Barlow / Barlow Condensed woff2 subsets — no webfont CDN), a
 **5.1 MB** `valoradar.exe` and a **2.17 MB** NSIS installer, plus the numbers in
 the table below.

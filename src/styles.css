@@ -3337,3 +3337,393 @@ body {
   gap: 12px;
   max-width: 720px;
 }
+
+/* ------------------------------------------------------------------ store */
+/* The in-game store, rebuilt from the same primitives: flat panel fills, one
+   hairline, one chamfer, condensed caps and tabular figures. The art is the
+   only colour on the page; the red appears on the Night Market tick, the
+   discount figures and nothing else. */
+
+.store {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vr-dash-gap);
+}
+
+.store__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.store__title {
+  margin: 0;
+  font-family: var(--vr-font);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: var(--vr-tracking-title);
+  text-transform: uppercase;
+  color: var(--vr-ink);
+}
+
+.store__sub {
+  margin: 4px 0 0;
+  font-size: var(--vr-text-ui-sm);
+  color: var(--muted);
+}
+
+.store__head-side {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+}
+
+.store__timer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.store__label {
+  font-size: var(--vr-text-label);
+  letter-spacing: var(--vr-tracking-label);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.store__clock {
+  font-family: var(--vr-font);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--vr-ink);
+}
+
+.store__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.store__grid--night {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.store-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--vr-line);
+  clip-path: var(--vr-clip-card);
+}
+
+.store-card::before {
+  content: "";
+  position: absolute;
+  inset: var(--vr-hairline);
+  background: var(--panel-2);
+  clip-path: var(--vr-clip-card-inner);
+}
+
+.store-card > * {
+  position: relative;
+}
+
+.store-card__art {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: var(--vr-bar);
+  overflow: hidden;
+}
+
+.store-card__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* No art: one flat plate, no pattern and no gradient. */
+.store-card__img--empty {
+  display: block;
+  background: var(--vr-bar);
+  box-shadow: inset 0 0 0 1px var(--vr-line);
+}
+
+.store-card__discount {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 1px 6px 0;
+  font-family: var(--vr-font);
+  font-size: var(--vr-text-label);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  line-height: 16px;
+  background: var(--vr-red);
+  color: var(--vr-ink);
+  font-weight: 700;
+}
+
+/* Owned: the price line becomes the state, exactly like the game's store. */
+.store-card__owned {
+  font-family: var(--vr-font);
+  font-size: var(--vr-text-label);
+  letter-spacing: 0.16em;
+  line-height: 16px;
+  text-transform: uppercase;
+  color: var(--vr-muted);
+}
+
+.store-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px 11px;
+}
+
+.store-card__name {
+  font-family: var(--vr-font);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--vr-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.store-card__name--empty {
+  color: var(--muted);
+}
+
+.store-card__prices {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-family: var(--vr-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.store-card__price {
+  font-size: 13px;
+  color: var(--vr-ink);
+}
+
+.store-card__was {
+  font-size: 11px;
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.store-bundle {
+  position: relative;
+  display: grid;
+  grid-template-columns: 244px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  padding: 0 18px 0 0;
+  background: var(--vr-line);
+  clip-path: var(--vr-clip-card);
+}
+
+.store-bundle::before {
+  content: "";
+  position: absolute;
+  inset: var(--vr-hairline);
+  background: var(--panel);
+  clip-path: var(--vr-clip-card-inner);
+}
+
+.store-bundle > * {
+  position: relative;
+}
+
+.store-bundle__art {
+  position: relative;
+  height: 112px;
+  overflow: hidden;
+  background: var(--vr-bar);
+}
+
+.store-bundle__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.store-bundle__body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 0;
+}
+
+.store-bundle__name {
+  margin: 0;
+  font-family: var(--vr-font);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vr-ink);
+}
+
+.store-bundle__name.is-empty {
+  color: var(--muted);
+}
+
+.store-bundle__meta {
+  margin: 0;
+  font-size: var(--vr-text-ui-sm);
+  color: var(--muted);
+}
+
+.store-bundle__meta .store__clock {
+  font-size: 13px;
+  color: var(--vr-ink);
+}
+
+.store-bundle__price {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.store-bundle__amount {
+  font-family: var(--vr-font);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--vr-ink);
+}
+
+.store__night {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--vr-line-soft);
+}
+
+.store__night-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  flex-wrap: wrap;
+}
+
+.store__night-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  font-family: var(--vr-font);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: var(--vr-tracking-title);
+  text-transform: uppercase;
+  color: var(--vr-red);
+}
+
+.store__night-title::before {
+  content: "";
+  width: var(--vr-tick-width);
+  height: var(--vr-tick-height);
+  background: var(--vr-red);
+}
+
+.store__night-sub {
+  font-size: var(--vr-text-ui-sm);
+  color: var(--muted);
+}
+
+.store__night-sub .store__clock {
+  font-size: 13px;
+}
+
+.store__foot {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.store__hint {
+  margin: 0;
+  font-size: var(--vr-text-ui-sm);
+  color: var(--muted);
+}
+
+.store__hint .link {
+  margin-left: 4px;
+}
+
+/* Failure and empty states share the page head, so switching between
+   "store loaded" and "start the game" never reshuffles the layout. */
+.store__state {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.store__state-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.store__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+@media (max-width: 1180px) {
+  .store__grid--night {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1040px) {
+  .store__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .store-bundle {
+    grid-template-columns: 160px minmax(0, 1fr) auto;
+  }
+}
+
+@media (max-width: 720px) {
+  .store__grid,
+  .store__grid--night {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .store-bundle {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0;
+  }
+
+  .store-bundle__art {
+    height: 72px;
+  }
+
+  .store-bundle__body,
+  .store-bundle__price {
+    padding: 0 14px 12px;
+    align-items: flex-start;
+  }
+}

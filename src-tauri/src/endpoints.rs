@@ -223,8 +223,23 @@ pub mod path {
     pub const COMPETITIVE_TIERS: &str = "/v1/competitivetiers";
     /// Player cards (profile art).
     pub const PLAYER_CARDS: &str = "/v1/playercards";
-    /// Weapons (names + kill icons).
+    /// Weapons (names, kill icons and the skin/level tree the store needs).
     pub const WEAPONS: &str = "/v1/weapons";
+    /// Store bundles (names + art).
+    pub const BUNDLES: &str = "/v1/bundles";
+
+    /// Daily storefront: four offers, featured bundle and the Night Market.
+    pub fn storefront(puuid: &str) -> String {
+        format!("/store/v2/storefront/{puuid}")
+    }
+
+    /// VP price list for every offer id.
+    pub const PRICES: &str = "/store/v1/prices";
+
+    /// Items the account already owns.
+    pub fn entitlements(puuid: &str) -> String {
+        format!("/store/v1/entitlements/{puuid}")
+    }
 }
 
 /// Classic game-scoped lockfile location.

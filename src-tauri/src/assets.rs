@@ -28,7 +28,8 @@ pub const ASSET_TTL_SECS: i64 = 24 * 60 * 60;
 /// A v1 file holds only playable agents, so it is discarded rather than reused.
 /// v3: player cards and weapons were added; older files lack them, so they are
 /// rebuilt once rather than served with empty hero art.
-const SCHEMA: u32 = 3;
+/// v4: skin levels and bundles were added for the store page.
+const SCHEMA: u32 = 4;
 
 /// One playable agent.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -97,6 +98,36 @@ pub struct Weapon {
     pub category: String,
 }
 
+/// One weapon skin, keyed by its **level** uuid.
+///
+/// Store offers reference skin levels, not skins, so the lookup key is the level
+/// and the name/art come from the parent skin: that is what the game shows on a
+/// store card.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Skin {
+    /// Level uuid, i.e. the store offer id.
+    pub level: String,
+    /// Parent skin uuid.
+    pub skin: String,
+    /// Parent skin name, without the level suffix.
+    pub name: String,
+    /// Parent skin art, falling back to the level art.
+    pub icon: String,
+}
+
+/// One store bundle (a rotating set of skins).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BundleAsset {
+    /// Bundle uuid.
+    pub uuid: String,
+    /// Display name.
+    pub name: String,
+    /// Wide bundle art.
+    pub icon: String,
+}
+
 /// Everything static the UI needs.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -115,6 +146,10 @@ pub struct Assets {
     pub cards: BTreeMap<String, Card>,
     /// Weapons by uuid.
     pub weapons: BTreeMap<String, Weapon>,
+    /// Weapon skins by skin-level uuid (store offers carry levels).
+    pub skins: BTreeMap<String, Skin>,
+    /// Store bundles by uuid.
+    pub bundles: BTreeMap<String, BundleAsset>,
 }
 
 impl Assets {
@@ -405,6 +440,76 @@ pub fn parse_weapons(value: &Value) -> BTreeMap<String, Weapon> {
     weapons
 }
 
+/// Parses the skin tree out of `/v1/weapons`.
+///
+/// The endpoint already nests every skin with its levels, so no second call to
+/// `/v1/weapons/skinlevels` is needed: the level uuid keys the map and the
+/// parent skin supplies the name and art a store card shows.
+pub fn parse_skins(value: &Value) -> BTreeMap<String, Skin> {
+    let mut skins = BTreeMap::new();
+    let Some(list) = value.get("data").and_then(Value::as_array) else {
+        return skins;
+    };
+    for weapon in list {
+        let Some(entries) = weapon.get("skins").and_then(Value::as_array) else {
+            continue;
+        };
+        for skin in entries {
+            let Some(skin_uuid) = json_str(skin, "uuid") else {
+                continue;
+            };
+            let name = json_str(skin, "displayName").unwrap_or_default();
+            let skin_icon = json_str(skin, "displayIcon").unwrap_or_default();
+            let Some(levels) = skin.get("levels").and_then(Value::as_array) else {
+                continue;
+            };
+            for level in levels {
+                let Some(level_uuid) = json_str(level, "uuid") else {
+                    continue;
+                };
+                let icon = if skin_icon.is_empty() {
+                    json_str(level, "displayIcon").unwrap_or_default()
+                } else {
+                    skin_icon.clone()
+                }
+                .replace("http://", "https://");
+                skins.insert(
+                    level_uuid.clone(),
+                    Skin {
+                        level: level_uuid,
+                        skin: skin_uuid.clone(),
+                        name: name.clone(),
+                        icon,
+                    },
+                );
+            }
+        }
+    }
+    skins
+}
+
+/// Parses `/v1/bundles`.
+pub fn parse_bundles(value: &Value) -> BTreeMap<String, BundleAsset> {
+    let mut bundles = BTreeMap::new();
+    let Some(list) = value.get("data").and_then(Value::as_array) else {
+        return bundles;
+    };
+    for entry in list {
+        let Some(uuid) = json_str(entry, "uuid") else {
+            continue;
+        };
+        let Some(name) = json_str(entry, "displayName").filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        let icon = json_str(entry, "displayIcon")
+            .or_else(|| json_str(entry, "displayIcon2"))
+            .unwrap_or_default()
+            .replace("http://", "https://");
+        bundles.insert(uuid.clone(), BundleAsset { uuid, name, icon });
+    }
+    bundles
+}
+
 fn normalize_color(raw: Option<&str>) -> &'static str {
     // The API writes colours without a leading '#'; map the handful it uses to
     // static strings so no allocation is needed at render time.
@@ -475,13 +580,14 @@ pub struct AssetFetch {
 /// Partial failures are tolerated: a lobby with rank names but no agent icons is
 /// far better than no lobby at all.
 pub async fn fetch(http: &Http) -> AssetFetch {
-    let (version, agents, tiers, maps, cards, weapons) = tokio::join!(
+    let (version, agents, tiers, maps, cards, weapons, bundles) = tokio::join!(
         http.assets_get::<Value>(endpoints::path::VERSION),
         http.assets_get::<Value>(endpoints::path::AGENTS),
         http.assets_get::<Value>(endpoints::path::COMPETITIVE_TIERS),
         http.assets_get::<Value>(endpoints::path::MAPS),
         http.assets_get::<Value>(endpoints::path::PLAYER_CARDS),
         http.assets_get::<Value>(endpoints::path::WEAPONS),
+        http.assets_get::<Value>(endpoints::path::BUNDLES),
     );
 
     let mut errors = Vec::new();
@@ -514,8 +620,15 @@ pub async fn fetch(http: &Http) -> AssetFetch {
         Err(err) => errors.push(format!("cards: {}", err.kind())),
     }
     match weapons {
-        Ok(value) => assets.weapons = parse_weapons(&value),
+        Ok(value) => {
+            assets.weapons = parse_weapons(&value);
+            assets.skins = parse_skins(&value);
+        }
         Err(err) => errors.push(format!("weapons: {}", err.kind())),
+    }
+    match bundles {
+        Ok(value) => assets.bundles = parse_bundles(&value),
+        Err(err) => errors.push(format!("bundles: {}", err.kind())),
     }
 
     if assets.is_populated() {

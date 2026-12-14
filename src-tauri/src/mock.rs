@@ -13,12 +13,14 @@ use serde_json::json;
 
 use std::collections::BTreeMap;
 
+use crate::error::Error;
 use crate::matches::{MatchPlayer, MatchRecord, MatchTeam, MatchView};
 use crate::modes;
 use crate::players::{AgentStat, MapStat, PlayerProfile};
 use crate::roster::{RosterPlayer, Team};
 use crate::shared::{write, MatchRow, Phase, Shared};
 use crate::stats::{RankInfo, RecentStats, RrPoint};
+use crate::store::{BundleView, StoreItem, StoreView};
 use crate::util::unix_now;
 
 /// Fake own PUUID.
@@ -1024,6 +1026,106 @@ pub fn seed_all(shared: &Shared) {
     for index in 0..10 {
         seed_player(shared, index);
     }
+}
+
+/// Prices the mock storefront charges, cycled over the picked skins.
+const STORE_PRICES: [i64; 6] = [1775, 875, 1275, 990, 2175, 1375];
+/// Night Market discounts, one per offer.
+const NIGHT_DISCOUNTS: [i64; 6] = [32, 25, 40, 20, 15, 34];
+
+/// Which storefront the mock run should show.
+///
+/// `VALORADAR_MOCK_STORE` drives it so the screenshot harness can reach every
+/// state without a game client: `regular` (default), `night` (a Night Market is
+/// running) or `offline` (no lockfile, i.e. VALORANT is closed).
+fn mock_store_mode() -> String {
+    std::env::var("VALORADAR_MOCK_STORE")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+/// Fake storefront built from the real skin table.
+///
+/// Using the loaded assets instead of hardcoded art means the mock renders the
+/// same components, icons and fallbacks the live store does; an offline run
+/// (no assets) simply produces cards without art, which is also a state worth
+/// seeing.
+pub fn store(shared: &Arc<Shared>, _force: bool) -> Result<StoreView, Error> {
+    let mode = mock_store_mode();
+    if mode == "offline" {
+        return Err(Error::NoSession);
+    }
+    let assets = shared.assets();
+    let skins: Vec<&crate::assets::Skin> = assets.skins.values().collect();
+    let pick = |index: usize| -> Option<&crate::assets::Skin> {
+        if skins.is_empty() {
+            None
+        } else {
+            let stride = (skins.len() / 12).max(1);
+            skins.get((index * stride) % skins.len()).copied()
+        }
+    };
+    let mut offers = Vec::with_capacity(4);
+    for (slot, price) in STORE_PRICES.iter().enumerate().take(4) {
+        let skin = pick(slot);
+        offers.push(StoreItem {
+            id: skin.map(|skin| skin.level.clone()).unwrap_or_default(),
+            name: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
+            icon: skin.map(|skin| skin.icon.clone()).unwrap_or_default(),
+            price: *price,
+            base_price: 0,
+            discount: 0,
+            owned: slot == 3,
+        });
+    }
+
+    let bundle_asset = assets
+        .bundles
+        .values()
+        .find(|bundle| bundle.name.contains("Premium") || bundle.name.contains("Deluxe"))
+        .or_else(|| assets.bundles.values().next());
+    let bundle = bundle_asset.map(|asset| BundleView {
+        id: asset.uuid.clone(),
+        name: asset.name.clone(),
+        icon: asset.icon.clone(),
+        price: 5_940,
+        base_price: 7_120,
+        discount: 17,
+        items: 5,
+        owned: 1,
+    });
+
+    let night = mode == "night";
+    let mut night_market = Vec::new();
+    if night {
+        for slot in 0..6 {
+            let skin = pick(slot + 4);
+            let base = STORE_PRICES[slot % STORE_PRICES.len()];
+            let discount = NIGHT_DISCOUNTS[slot];
+            night_market.push(StoreItem {
+                id: skin.map(|skin| skin.level.clone()).unwrap_or_default(),
+                name: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
+                icon: skin.map(|skin| skin.icon.clone()).unwrap_or_default(),
+                price: (base * (100 - discount)) / 100,
+                base_price: base,
+                discount,
+                owned: false,
+            });
+        }
+    }
+
+    let now = unix_now();
+    Ok(StoreView {
+        offers,
+        bundle,
+        bundle_ends_at: now + 691_200,
+        night_market,
+        night_market_ends_at: if night { now + 259_200 } else { 0 },
+        expires_at: now + 82_800,
+        fetched_at: now,
+        owned_count: 128,
+        note: "mock".to_string(),
+    })
 }
 
 #[cfg(test)]

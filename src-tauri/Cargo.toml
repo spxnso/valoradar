@@ -37,6 +37,15 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 webpki-roots = "1"
 rdev = "0.5.3"
 
+# Foreground-window gate (see `focus`): three Win32 getters and one event hook,
+# already in the tree through Tauri's windowing backend.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_UI_Accessibility",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [profile.release]
 panic = "abort"
 opt-level = "s"
@@ -50,8 +59,10 @@ incremental = false
 opt-level = 0
 debug = 1
 
-[lints.rust]
-unsafe_code = "forbid"
+# `unsafe_code` is enforced from the crate root instead of here: a Cargo lint
+# level reaches rustc as a command-line `-D`, which an inner
+# `#![allow(unsafe_code)]` cannot lift. `focus` needs the Win32 FFI and opts in
+# at the module level; every other module is unsafe-free.
 
 [lints.clippy]
 all = "warn"

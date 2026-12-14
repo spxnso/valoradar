@@ -669,3 +669,153 @@ red accent, Barlow Condensed caps and tabular numerals.
 2. Round timeline + act boundaries on the RR graph (`/v1/seasons`).
 3. A "compare with me" strip on player profiles (RR gap, K/D gap) using only local
    data.
+
+### Addendum — key state and popover dismissal (post-review fix)
+
+Two defects surfaced only when the whole flow was driven with real input events
+instead of synthetic `click()` calls:
+
+* **Mock mode lied about the key.** `Meta.henrik_configured` was
+  `mode == "mock" || !key.is_empty()`, so clearing the key in Settings left the
+  UI claiming search was live while `players::document` correctly refused the
+  lookup — a "Look up in EU" row that produced an error. The mock seed is now
+  written in memory only when `henrik.json` does not exist, and the flag reads
+  the stored key in both modes. Clearing a key persists across restarts and the
+  `no-key` state is reachable in mock again.
+* **The search panel outlived its view.** It lives in the header, which is not
+  remounted on navigation, and the rows call `preventDefault()` on `mousedown`
+  to keep the caret in the input — so focus never moved and `onBlur` never ran.
+  The panel now closes on `Escape` and on any `pointerdown` outside the box
+  (capture phase, so navigation wins), and the "needs a key" row closes the
+  panel before opening Settings.
+
+Verification after the fix: typed `Pulse#EUW` with real CDP input events, the
+row read "LOOK UP IN EU", Enter opened the community profile, and pressing the
+Settings tab dismissed the panel instead of leaving it floating over the form.
+`tsc --noEmit` and `pnpm build` (91.65 kB gzip JS, 8.57 kB gzip CSS) stayed green.
+
+## 2026-12-14 · Chunk 8 — focus-gated overlay, conditional tab, Store page
+
+Three changes, one commit each on request but landed together because the store
+page needed the same asset schema bump the focus work did not.
+
+### 1. The overlay hotkey is gated on the game having the foreground
+
+**Why.** The scoreboard key is observed system wide (`WH_KEYBOARD_LL`), so before
+this chunk pressing Tab in Discord, in a browser or on the desktop painted the
+panel over whatever the player was looking at. The overlay is only meaningful over
+the game, so the key handler now asks the window manager one question first.
+
+**How.** New module `src-tauri/src/focus.rs`:
+
+* `game_focused()` calls `GetForegroundWindow`, then `GetWindowTextW` and
+  `GetClassNameW` into two stack buffers (no heap allocation, no handle opened, no
+  process touched) and matches the pair with `is_game_window`.
+* `is_game_window(title, class)` is the pure, unit-tested part: the title must
+  contain `VALORANT` and the class must be empty or contain `UnrealWindow`.
+* `Shared::on_hotkey` returns immediately on a key-down when `!game_focused()`, so
+  a press anywhere else does nothing at all — no window creation, no state change.
+* A `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` thread hides the panel the moment
+  another window takes focus (`Shared::on_focus_lost`), because the key-release
+  event is not guaranteed once the game is in the background. The hook is
+  event-driven: it costs nothing while the foreground does not change.
+
+**The class string is not `UnrealWindow`.** Enumerating windows while the real
+client was running (2026-12-14) reported class `VALORANTUnrealWindow` — a packaged
+Unreal build reports the bare name, Riot's ships the prefixed one. The matcher is
+therefore a case-insensitive *substring* on both halves, and the unit test pins the
+live value. Without this the gate would have refused every real press.
+
+**The one `unsafe` exception.** Three Win32 getters cannot be called safely. The
+crate lint moved from `#![forbid(unsafe_code)]` to `#![deny(unsafe_code)]` in
+`lib.rs`/`main.rs` and `focus.rs` opts in with a module-level
+`#![allow(unsafe_code)]`. A Cargo `[lints.rust]` level would not have worked: Cargo
+passes it as a command-line `-D`, which an inner `allow` cannot lift. AGENTS.md and
+the README document the exception and its bounds.
+
+Verification: unit tests for the matcher (including the live class string); a
+harness window (registered Win32 class `VALORANTUnrealWindow`, title `VALORANT`)
+plus real OS key events through `keybd_event`, confirming a press with the app
+focused leaves the overlay hidden; user-confirmed in a live game. The positive path
+was not driven by synthetic keystrokes *into the game* on purpose — sending input
+to VALORANT is forbidden even for a test.
+
+### 2. `Current match` only exists while a lobby does
+
+`Dashboard.tsx` filters the tab list down to `Overview · Matches · Store · Settings`
+unless the phase is `agent_select` or `in_match`, and an effect closes the live page
+if the phase leaves the match while it is open. Sub-pages opened from the live page
+(`backTo`) fall back to the overview instead of a tab that no longer exists, so a
+finished game can never leave yesterday's roster on screen. Verified by polling the
+tab strip through a full mock cycle: `IN MENU → Overview|Matches|Store|Settings`,
+`AGENT SELECT`/`IN MATCH → …Current match…`.
+
+### 3. Store page
+
+**Data.** `src-tauri/src/store.rs` (new), three read-only `GET`s:
+
+| Endpoint | Use |
+| --- | --- |
+| `pd /store/v2/storefront/{puuid}` | `SkinsPanelLayout` (4 offers + timer), `FeaturedBundle`, `BonusStore` |
+| `pd /store/v1/prices` | fallback VP price by offer id |
+| `pd /store/v1/entitlements/{puuid}` | owned items for the "Owned" state |
+
+Paths live in `endpoints::path` with everything else.
+
+**Shape notes that cost time.** Offers carry **skin level** uuids, not skin uuids,
+so `Assets` gained a `skins` map keyed by level (name and art from the parent
+skin) built from `/v1/weapons` — no second `/v1/weapons/skinlevels` request.
+`FeaturedBundle` has no bundle total in v2: prices are summed from
+`Items[].BasePrice`/`DiscountedPrice` and left at 0 (rendered as a dash) when the
+payload omits them, rather than inventing a number. `BonusStore` is simply absent
+outside an event, which is treated as "no Night Market", not an error. The asset
+schema is now 4 (skins + `/v1/bundles`).
+
+**Caching.** `store.json` in the app data dir, keyed by PUUID and valid until
+Riot's own `SingleItemOffersRemainingDurationInSeconds` runs out. Reopening the page
+inside a rotation is served from disk with zero requests; the Refresh button passes
+`force = true`. The countdown is one memoised component that skips its tick while
+`document.hidden` — the cards never re-render.
+
+**UI.** New `src/dashboard/Store.tsx` and a `Store` tab: page head with the
+rotation countdown, four offer cards (art, name, VP price, discount marker, "Owned"
+replacing the price like the game does), a wide featured-bundle card with item
+count and its own timer, and a Night Market section that is not rendered at all
+when Riot is not running one. Failure states share the page head: "Start VALORANT
+to load your store" for `no-session`, a generic retry otherwise. All colours,
+clips and type come from `design-tokens.css`; no gradient, no shadow, one accent
+(the Night Market tick, the discount figures).
+
+Mock: `VALORADAR_MOCK_STORE=regular|night|offline` selects the fixture, built from
+the real skin and bundle tables so the cards render the same components, art and
+fallbacks as live data.
+
+### Verification
+
+* `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib`
+  → **184 passing** (15 new store tests, 3 focus tests); `pnpm exec tsc --noEmit`;
+  `pnpm build` → **93.2 KB gzip JS, 9.3 KB gzip CSS**.
+* Screenshot review at 1440×900 and 1280×800: store with Night Market, store
+  without it, store offline, settings with the new "Game focused" row, the tab strip
+  in menu vs. in match. Three issues fixed after looking at them: the bundle had no
+  timer, the owned marker was a corner chip instead of replacing the price, and the
+  offline state used a different page header from the loaded state.
+
+### Deliberately not done
+
+* **Bundle total from the client's discount maths.** Riot computes it and does not
+  expose it; summing items is the honest approximation and shows a dash when the
+  payload has nothing.
+* **A live Night Market capture.** None was running, so the fixture is shaped from
+  the documented `BonusStore` payload and unit-tested; noted as unverified.
+* **Precise "armed" state in the status bar.** `Diagnostics.gameFocused` is a read
+  at diagnostics time (on snapshot revision), not a live indicator; the settings
+  row says so honestly.
+* **Auto-hiding the panel when the *store* is open.** Unrelated to the game state;
+  the hotkey gate already covers it.
+
+### Next
+
+1. Capture a real `BonusStore` payload during an event and pin the fixture.
+2. Show the bundle's item list on hover/expansion (needs `FeaturedBundle.Bundles[]`).
+3. Surface the entitlement count per weapon in the store (owned skins per gun).

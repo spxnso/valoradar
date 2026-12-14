@@ -10,6 +10,7 @@ import type {
   Profile,
   Settings,
   Snapshot,
+  StoreView,
 } from "./types";
 
 export const getSnapshot = () => invoke<Snapshot>("get_snapshot");
@@ -46,6 +47,12 @@ export const getMatch = (matchId: string) =>
  */
 export const lookupPlayer = (region: string, name: string, tag: string) =>
   invoke<PlayerProfile>("lookup_player", { region, name, tag });
+
+/**
+ * Storefront for the current rotation. Cached in Rust until Riot's own
+ * rotation timer runs out; `force` re-fetches (the Refresh button).
+ */
+export const getStore = (force = false) => invoke<StoreView>("get_store", { force });
 
 /** Stores (or clears) the optional community-API key. */
 export const setApiKey = (key: string) => invoke<Meta>("set_api_key", { key });

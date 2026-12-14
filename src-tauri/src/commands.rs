@@ -132,6 +132,21 @@ pub async fn set_api_key(key: String, state: State<'_, AppState>) -> Result<Meta
     get_meta(state).await
 }
 
+/// Storefront for the current rotation: four daily offers, the featured bundle
+/// and the Night Market (absent outside an event).
+///
+/// `force` skips the on-disk cache (manual refresh); without it a rotation that
+/// is still running costs zero requests.
+#[tauri::command]
+pub async fn get_store(
+    force: bool,
+    state: State<'_, AppState>,
+) -> Result<crate::store::StoreView, String> {
+    crate::store::load(&state.shared(), force)
+        .await
+        .map_err(|err| err.kind().to_string())
+}
+
 /// Current settings.
 #[tauri::command]
 pub async fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {

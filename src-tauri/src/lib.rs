@@ -6,8 +6,10 @@
 //! * [`auth`] - local session + entitlements tokens, refreshed on expiry.
 //! * [`state`] - the adaptive polling engine (offline/menu/agent-select/match).
 //! * [`hotkey`] - passive scoreboard-key hook (hold to show, never consumes).
+//! * [`focus`] - foreground-window gate: the panel only exists over the game.
 //! * [`roster`] - pregame/core-game roster parsing and ally/enemy split.
 //! * [`stats`] - rank, RR, K/D and HS% parsing.
+//! * [`store`] - daily storefront, featured bundle and Night Market.
 //! * [`cache`] - per-PUUID cache with TTL, persisted atomically.
 //! * [`profile`] - own profile, RR graph and match history.
 //! * [`shared`] - the snapshot pushed to the frontend.
@@ -18,7 +20,10 @@
 //! synthesis, no auto-accept. `unsafe` is forbidden crate-wide.
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
-#![forbid(unsafe_code)]
+// `deny`, not `forbid`: [`focus`] talks to Win32 and opts in with a module-level
+// `#![allow(unsafe_code)]`. Every other module stays unsafe-free, and `forbid`
+// here would make that single, documented exception impossible.
+#![deny(unsafe_code)]
 
 pub mod assets;
 pub mod auth;
@@ -26,6 +31,7 @@ pub mod cache;
 pub mod commands;
 pub mod endpoints;
 pub mod error;
+pub mod focus;
 pub mod gamedata;
 pub mod henrik;
 pub mod hotkey;
@@ -42,6 +48,7 @@ pub mod settings;
 pub mod shared;
 pub mod state;
 pub mod stats;
+pub mod store;
 pub mod util;
 pub mod wire;
 
@@ -69,6 +76,7 @@ pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
             commands::get_match,
             commands::lookup_player,
             commands::set_api_key,
+            commands::get_store,
             commands::get_diagnostics,
             commands::get_overlay_visible,
             commands::hide_overlay,
@@ -91,6 +99,7 @@ pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
             // Passive scoreboard-key hook: shows the overlay only while the
             // player holds their scoreboard key, and never consumes it.
             hotkey::start(Arc::clone(&shared));
+            focus::start(Arc::clone(&shared));
 
             tauri::async_runtime::spawn(load_assets(Arc::clone(&shared)));
             if mock {

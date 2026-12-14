@@ -29,14 +29,16 @@ import {
 } from "./panels";
 import { PlayerPage, type PlayerTarget } from "./PlayerPage";
 import { PlayerSearch, type SearchTarget } from "./Search";
+import { StorePage } from "./Store";
 import { DiagnosticsBar, SettingsPanel } from "./SettingsPanel";
 
-type Tab = "overview" | "matches" | "live" | "settings";
+type Tab = "overview" | "matches" | "live" | "store" | "settings";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "matches", label: "Matches" },
   { id: "live", label: "Current match" },
+  { id: "store", label: "Store" },
   { id: "settings", label: "Settings" },
 ];
 
@@ -81,7 +83,7 @@ function initialView(): View {
     };
   }
   const tab = import.meta.env.VITE_MOCK_TAB;
-  if (tab === "matches" || tab === "live" || tab === "settings") {
+  if (tab === "matches" || tab === "live" || tab === "store" || tab === "settings") {
     return { kind: "tabs", tab };
   }
   return { kind: "tabs", tab: "overview" };
@@ -243,6 +245,21 @@ export function Dashboard() {
   const offline = snapshot.phase === "offline";
   const signedOut = useMemo(() => signedOutNote(snapshot.note.toLowerCase()), [snapshot.note]);
   const tab = view.kind === "tabs" ? view.tab : null;
+  // The current-match page only exists while a lobby does. Hiding the tab in the
+  // menu (and once the match is over) keeps yesterday's roster off the screen:
+  // stale scoreboards are worse than no page at all.
+  const liveAvailable = snapshot.phase === "agent_select" || snapshot.phase === "in_match";
+  const visibleTabs = liveAvailable ? TABS : TABS.filter((entry) => entry.id !== "live");
+
+  /**
+   * Leaving agent select or a match closes the live page: the roster it was
+   * rendering belongs to a game that no longer exists.
+   */
+  useEffect(() => {
+    if (view.kind === "tabs" && view.tab === "live" && !liveAvailable) {
+      setView({ kind: "tabs", tab: "overview" });
+    }
+  }, [view, liveAvailable]);
 
   if (!settings) {
     return (
@@ -277,7 +294,7 @@ export function Dashboard() {
           VALORADAR
         </span>
         <nav className="tabs" aria-label="Sections">
-          {TABS.map((entry) => (
+          {visibleTabs.map((entry) => (
             <button
               key={entry.id}
               className={
@@ -358,7 +375,7 @@ export function Dashboard() {
           <PlayerPage
             target={view.target}
             fallbackName={view.name}
-            onBack={() => setView({ kind: "tabs", tab: view.from })}
+            onBack={() => setView({ kind: "tabs", tab: backTo(view.from, liveAvailable) })}
             onOpenMatch={(matchId) => openMatch(matchId)}
             region={settings.region}
             regions={meta?.regions ?? []}
@@ -376,7 +393,7 @@ export function Dashboard() {
           <MatchPage
             matchId={view.matchId}
             fallbackMap={view.map}
-            onBack={() => setView({ kind: "tabs", tab: view.from })}
+            onBack={() => setView({ kind: "tabs", tab: backTo(view.from, liveAvailable) })}
             onOpenPlayer={openPlayerByPuuid}
           />
         ) : null}
@@ -473,6 +490,10 @@ export function Dashboard() {
           </div>
         ) : null}
 
+        {tab === "store" ? (
+          <StorePage onOpenSettings={() => setView({ kind: "tabs", tab: "settings" })} />
+        ) : null}
+
         {tab === "settings" ? (
           <SettingsPanel
             settings={settings}
@@ -489,6 +510,15 @@ export function Dashboard() {
       <DiagnosticsBar diagnostics={diagnostics} />
     </div>
   );
+}
+
+/**
+ * Where a sub-page returns to. `current match` stops existing the moment the
+ * game ends, so a profile opened from it falls back to the overview instead of
+ * a tab that is no longer rendered.
+ */
+function backTo(from: Tab, liveAvailable: boolean): Tab {
+  return from === "live" && !liveAvailable ? "overview" : from;
 }
 
 /**

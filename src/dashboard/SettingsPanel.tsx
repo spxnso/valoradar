@@ -384,6 +384,12 @@ export const SettingsPanel = memo(function SettingsPanel({
               <dd>{hotkeyLabel(diagnostics?.hotkey ?? settings.overlayHotkey)}</dd>
             </div>
             <div>
+              <dt>Game focused</dt>
+              <dd>
+                {diagnostics?.gameFocused ? "yes · overlay armed" : "no · overlay stays hidden"}
+              </dd>
+            </div>
+            <div>
               <dt>Version</dt>
               <dd>{meta?.version ?? "—"}</dd>
             </div>

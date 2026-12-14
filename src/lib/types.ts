@@ -321,6 +321,8 @@ export interface Diagnostics {
   uptimeSecs: number;
   hotkey: string;
   overlayVisible: boolean;
+  /** True while the game window has the foreground; the overlay only shows then. */
+  gameFocused: boolean;
   assetErrors: string[];
 }
 
@@ -336,4 +338,51 @@ export interface Meta {
   version: string;
   /** True when a community-API key is stored (global search is on). */
   henrikConfigured: boolean;
+}
+
+/* ----------------------------------------------------------------- store */
+
+/** One storefront card. `price` is 0 when Riot sent no cost (render a dash). */
+export interface StoreItem {
+  id: string;
+  name: string;
+  icon: string;
+  price: number;
+  /** Pre-discount price; 0 when there is no discount. */
+  basePrice: number;
+  /** Discount percentage; 0 when there is none. */
+  discount: number;
+  owned: boolean;
+}
+
+/** The featured bundle of the current rotation. */
+export interface StoreBundle {
+  id: string;
+  name: string;
+  icon: string;
+  price: number;
+  basePrice: number;
+  discount: number;
+  items: number;
+  owned: number;
+}
+
+/**
+ * Everything the store page renders. `nightMarket` is empty outside an event,
+ * and the page then hides the section entirely rather than showing an empty
+ * shell.
+ */
+export interface StoreView {
+  offers: StoreItem[];
+  bundle: StoreBundle | null;
+  /** Unix seconds when the featured bundle leaves the store (0 when none). */
+  bundleEndsAt: number;
+  nightMarket: StoreItem[];
+  /** Unix seconds when the Night Market closes (0 when absent). */
+  nightMarketEndsAt: number;
+  /** Unix seconds when the daily offers rotate. */
+  expiresAt: number;
+  fetchedAt: number;
+  ownedCount: number;
+  note: string;
 }

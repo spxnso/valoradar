@@ -302,6 +302,8 @@ pub struct Diagnostics {
     pub hotkey: String,
     /// True while the panel is on screen (scoreboard key held).
     pub overlay_visible: bool,
+    /// True while the game window owns the foreground (the overlay gate).
+    pub game_focused: bool,
     /// Non-fatal asset fetch problems.
     pub asset_errors: Vec<String>,
 }
@@ -747,6 +749,12 @@ impl Shared {
     /// Records a scoreboard-key transition; cheap when nothing changed, since
     /// the hook fires on every repeat of a held key.
     pub fn on_hotkey(self: &Arc<Self>, down: bool) {
+        // Only the game may summon the panel. Pressing the scoreboard key in
+        // Discord, a browser or on the desktop must do nothing at all — the
+        // key is observed system wide, the overlay is not.
+        if down && !crate::focus::game_focused() {
+            return;
+        }
         if self.hotkey_down.swap(down, Ordering::SeqCst) == down {
             return;
         }
@@ -758,6 +766,25 @@ impl Shared {
         let shared = Arc::clone(self);
         if let Err(err) = self.app.run_on_main_thread(move || shared.apply_overlay()) {
             eprintln!("valoradar: overlay apply dispatch failed: {err}");
+        }
+    }
+
+    /// Drops the panel the moment the game loses the foreground.
+    ///
+    /// Called from the Win32 foreground hook, once per window switch. The
+    /// window APIs belong on the main thread (same reason as [`Self::on_hotkey`]),
+    /// so the hook only records the key state and posts the work.
+    pub fn on_focus_lost(self: &Arc<Self>) {
+        if !self.overlay_shown.load(Ordering::SeqCst) {
+            return;
+        }
+        // The release event is not guaranteed once the game is in the
+        // background: forget the hold so a later re-focus does not resurrect
+        // the panel without a fresh press.
+        self.hotkey_down.store(false, Ordering::SeqCst);
+        let shared = Arc::clone(self);
+        if let Err(err) = self.app.run_on_main_thread(move || shared.apply_overlay()) {
+            eprintln!("valoradar: focus-loss hide dispatch failed: {err}");
         }
     }
 
@@ -943,6 +970,7 @@ impl Shared {
             // The window state is the truth here: a screenshot run pins the
             // panel open without a key press, and the dashboard should say so.
             overlay_visible: self.overlay_shown.load(Ordering::SeqCst),
+            game_focused: crate::focus::game_focused(),
             asset_errors: read(&self.asset_errors).clone(),
         }
     }
