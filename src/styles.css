@@ -559,6 +559,7 @@ body {
   position: relative;
   height: 100%;
   padding: 0 16px;
+  white-space: nowrap;
   background: none;
   border: 0;
   font-family: var(--vr-font);
@@ -3725,5 +3726,43 @@ body {
   .store-bundle__price {
     padding: 0 14px 12px;
     align-items: flex-start;
+  }
+}
+
+/* --------------------------------------------------- narrow main window */
+/* A dashboard window can be dragged small. Below ~900 px the bar keeps the
+   mark, the tabs (which scroll) and the refresh button; the search field and the
+   status chips are the first things to go, because they are duplicated on the
+   overview page. */
+
+@media (max-width: 900px) {
+  .topbar {
+    gap: 12px;
+    padding: 0 12px;
+  }
+
+  .topbar .tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .topbar .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .topbar .search,
+  .topbar__status {
+    display: none;
+  }
+}
+
+@media (max-width: 620px) {
+  .brand {
+    font-size: 0;
+    letter-spacing: 0;
+  }
+
+  .tab {
+    padding: 0 10px;
   }
 }
