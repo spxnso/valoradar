@@ -28,6 +28,8 @@ interface SearchProps {
   regions: { id: string; label: string }[];
   /** True when a community-API key is stored. */
   configured: boolean;
+  /** Opens Settings when a lookup needs a key. */
+  onOpenSettings?: () => void;
 }
 
 /** Splits `name#tag` into its two parts, or `null` when there is no tag. */
@@ -47,12 +49,14 @@ export const PlayerSearch = memo(function PlayerSearch({
   onRegionChange,
   regions,
   configured,
+  onOpenSettings,
 }: SearchProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<DirectoryEntry[]>([]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const sequence = useRef(0);
+  const root = useRef<HTMLDivElement>(null);
   const game = useGameData();
 
   // Only the local directory needs a round trip; a full Riot ID is opened on
@@ -79,6 +83,25 @@ export const PlayerSearch = memo(function PlayerSearch({
   }, [query, run]);
 
   const close = useCallback(() => setOpen(false), []);
+
+  // Any press outside the box dismisses the panel: the header stays mounted
+  // while views change, so focus alone is not enough to tell it to go away.
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => {
+      const node = root.current;
+      if (node && !node.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
   const riotIdTarget = parseRiotId(query);
 
   const submit = useCallback(() => {
@@ -88,7 +111,7 @@ export const PlayerSearch = memo(function PlayerSearch({
   }, [riotIdTarget, onSelect, region]);
 
   return (
-    <div className="search">
+    <div className="search" ref={root}>
       <input
         className="search__input"
         type="search"
@@ -115,7 +138,16 @@ export const PlayerSearch = memo(function PlayerSearch({
             <button
               className="search__submit"
               onMouseDown={(event) => event.preventDefault()}
-              onClick={submit}
+              onClick={() => {
+                if (configured) {
+                  submit();
+                  return;
+                }
+                // The row doubles as the "add a key" affordance: close the
+                // popover and land on the setting that fixes it.
+                setOpen(false);
+                onOpenSettings?.();
+              }}
             >
               <span className="search__submit-label">
                 {riotIdName(riotIdTarget.name, riotIdTarget.tag)}
@@ -123,14 +155,14 @@ export const PlayerSearch = memo(function PlayerSearch({
               <span className="search__submit-hint">
                 {configured
                   ? `Look up in ${region.toUpperCase()}`
-                  : "Needs an API key — Settings → Global search"}
+                  : "Global search needs an API key — open settings"}
               </span>
             </button>
           ) : null}
           <ul className="search__results">
             {busy && results.length === 0 ? (
               <li className="search__empty">Searching…</li>
-            ) : results.length === 0 ? (
+            ) : results.length === 0 && riotIdTarget ? null : results.length === 0 ? (
               <li className="search__empty">
                 {riotIdTarget
                   ? "Not in your local cache — press Enter to look it up."
@@ -138,7 +170,7 @@ export const PlayerSearch = memo(function PlayerSearch({
                     ? "Nobody seen with that name yet — type name#tag to search anywhere."
                     : configured
                       ? "Type name#tag to search any player, or start typing to filter players you met."
-                      : "Type name#tag to search, or filter the players you met."}
+                      : "Filtering the players you met. Add a key in Settings → Global search to look up anyone."}
               </li>
             ) : (
               results.map((entry) => {

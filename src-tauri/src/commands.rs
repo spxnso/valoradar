@@ -182,7 +182,9 @@ pub async fn get_meta(state: State<'_, AppState>) -> Result<Meta, String> {
             .collect(),
         region: settings.region,
         mode: state.0.mode.to_string(),
-        henrik_configured: state.0.mode == "mock" || !state.0.henrik_key().is_empty(),
+        // Mock mode seeds a key on a fresh profile, so this reads the same in
+        // both modes and "cleared" is honestly reported.
+        henrik_configured: !state.0.henrik_key().is_empty(),
         version: env!("CARGO_PKG_VERSION").to_string(),
     })
 }

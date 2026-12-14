@@ -304,6 +304,7 @@ export function Dashboard() {
             onRegionChange={(next) => changeSettings({ region: next })}
             regions={meta.regions}
             configured={meta.henrikConfigured}
+            onOpenSettings={() => setView({ kind: "tabs", tab: "settings" })}
           />
         ) : null}
         <div className="topbar__status">
@@ -480,6 +481,7 @@ export function Dashboard() {
             onRefresh={refresh}
             busy={busy}
             diagnostics={diagnostics}
+            onMeta={setMeta}
           />
         ) : null}
       </main>

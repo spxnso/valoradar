@@ -14,6 +14,8 @@ interface SettingsPanelProps {
   onRefresh: () => void;
   busy: boolean;
   diagnostics: Diagnostics | null;
+  /** Receives the fresh meta after a key change, so search re-reads it. */
+  onMeta: (meta: Meta) => void;
 }
 
 /** Turns the command's failure code into something a player can act on. */
@@ -46,6 +48,7 @@ export const SettingsPanel = memo(function SettingsPanel({
   onRefresh,
   busy,
   diagnostics,
+  onMeta,
 }: SettingsPanelProps) {
   const [capturing, setCapturing] = useState(false);
   const [keyInput, setKeyInput] = useState("");
@@ -61,9 +64,10 @@ export const SettingsPanel = memo(function SettingsPanel({
     if (key.length === 0) return;
     setKeyState("saving");
     setApiKey(key).then(
-      () => {
+      (meta) => {
         setKeyState("saved");
         setKeyInput("");
+        onMeta(meta);
         onRefresh();
       },
       (reason: unknown) => {
@@ -71,14 +75,15 @@ export const SettingsPanel = memo(function SettingsPanel({
         setKeyError(keyErrorText(reason));
       },
     );
-  }, [keyInput, onRefresh]);
+  }, [keyInput, onMeta, onRefresh]);
 
   const clearApiKey = useCallback(() => {
     setKeyState("saving");
     setApiKey("").then(
-      () => {
+      (meta) => {
         setKeyState("cleared");
         setKeyInput("");
+        onMeta(meta);
         onRefresh();
       },
       (reason: unknown) => {
@@ -86,7 +91,7 @@ export const SettingsPanel = memo(function SettingsPanel({
         setKeyError(keyErrorText(reason));
       },
     );
-  }, [onRefresh]);
+  }, [onMeta, onRefresh]);
 
   // Rebinding grabs one physical key from the dashboard only; nothing is
   // registered system-wide and nothing is ever sent to the game.

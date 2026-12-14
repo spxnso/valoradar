@@ -382,11 +382,13 @@ impl Shared {
         } else {
             assets.client_version.clone()
         };
-        // Mock mode pretends a community-API key is installed, in memory only:
-        // the keyed paths stay exercised (`no-key` still reachable by clearing
-        // it in settings) without writing a fake secret to disk.
+        // Mock mode pretends a community-API key is installed on a fresh profile,
+        // in memory only: the keyed paths stay exercised without writing a fake
+        // secret to disk. Once `henrik.json` exists — including when the user
+        // cleared the key — the stored value wins, so `no-key` stays reachable.
+        let key_on_disk = data_dir.join(crate::henrik::KEY_FILE).exists();
         let stored_key = crate::henrik::load_key(&data_dir);
-        let henrik_key = if mode == "mock" && stored_key.is_empty() {
+        let henrik_key = if mode == "mock" && !key_on_disk {
             "mock-key".to_string()
         } else {
             stored_key
