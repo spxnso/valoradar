@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useState } from "react";
-import { setApiKey } from "../lib/api";
+import { setApiKey, setRsoConfig } from "../lib/api";
 import { hotkeyLabel, hotkeyName } from "../lib/hotkey";
 import type { Diagnostics, Meta, Settings } from "../lib/types";
 
@@ -92,6 +92,31 @@ export const SettingsPanel = memo(function SettingsPanel({
       },
     );
   }, [onMeta, onRefresh]);
+
+  // RSO config is write-only like the community key: Rust never returns the
+  // secret, so the fields start empty and only carry what was just typed.
+  const [rsoClientId, setRsoClientId] = useState("");
+  const [rsoClientSecret, setRsoClientSecret] = useState("");
+  const [rsoRedirectUri, setRsoRedirectUri] = useState("valoradar://rso-callback");
+  const [rsoState, setRsoState] = useState<"idle" | "saving" | "error">("idle");
+  const [rsoError, setRsoError] = useState("");
+
+  const saveRsoConfig = useCallback(() => {
+    setRsoState("saving");
+    setRsoError("");
+    setRsoConfig(rsoClientId.trim(), rsoClientSecret.trim(), rsoRedirectUri.trim()).then(
+      (next) => {
+        setRsoState("idle");
+        setRsoClientId("");
+        setRsoClientSecret("");
+        onMeta(next);
+      },
+      (reason: unknown) => {
+        setRsoState("error");
+        setRsoError(String(reason));
+      },
+    );
+  }, [rsoClientId, rsoClientSecret, rsoRedirectUri, onMeta]);
 
   // Rebinding grabs one physical key from the dashboard only; nothing is
   // registered system-wide and nothing is ever sent to the game.
@@ -266,9 +291,79 @@ export const SettingsPanel = memo(function SettingsPanel({
           </p>
         </section>
 
+        {meta?.authMethod === "rso" ? (
+          <section className="card settings__section">
+            <h2 className="card-title">Riot Sign-On</h2>
+            <p className="settings__copy">
+              This build authenticates with Riot&apos;s SSO. Paste the client
+              credentials from the Riot Developer Portal; the redirect URI must
+              match the portal entry exactly.
+            </p>
+            <label className="field">
+              <span className="field-label">Client ID</span>
+              <input
+                className="field-input"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={rsoClientId}
+                onChange={(event) => setRsoClientId(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">Client secret</span>
+              <input
+                className="field-input"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={rsoClientSecret}
+                onChange={(event) => setRsoClientSecret(event.target.value)}
+              />
+              <span className="field-hint">
+                Stored in <code>rso.json</code>, never shown again after saving.
+              </span>
+            </label>
+            <label className="field">
+              <span className="field-label">Redirect URI</span>
+              <input
+                className="field-input"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={rsoRedirectUri}
+                onChange={(event) => setRsoRedirectUri(event.target.value)}
+              />
+            </label>
+            <div className="settings__actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={
+                  rsoState === "saving" ||
+                  !rsoClientId.trim() ||
+                  !rsoClientSecret.trim() ||
+                  !rsoRedirectUri.trim()
+                }
+                onClick={saveRsoConfig}
+              >
+                {rsoState === "saving" ? "Saving…" : "Save configuration"}
+              </button>
+              <span className="field-hint">
+                {rsoState === "error"
+                  ? rsoError
+                  : meta.rsoConfigured
+                    ? "Configuration stored."
+                    : "No configuration stored."}
+              </span>
+            </div>
+          </section>
+        ) : null}
+
       </div>
 
       <div className="settings__col">
+        {meta?.authMethod !== "rso" ? (
         <section className="card settings__section">
           <h2 className="card-title">Overlay</h2>
           <label className="switch">
@@ -359,6 +454,7 @@ export const SettingsPanel = memo(function SettingsPanel({
             </span>
           </div>
         </section>
+        ) : null}
 
         <section className="card settings__section">
           <h2 className="card-title">System</h2>
@@ -400,7 +496,8 @@ export const SettingsPanel = memo(function SettingsPanel({
           <h2 className="card-title">About</h2>
           <p className="settings__copy">
             Valoradar is an unofficial, read-only companion. It talks to Riot&apos;s
-            local client API, never to game memory, and never sends input.
+            {meta?.authMethod === "rso" ? " Sign-On and game APIs" : " local client API"},
+            never to game memory, and never sends input.
           </p>
           <p className="settings__copy">
             Not affiliated with Riot Games. VALORANT is a trademark of Riot Games,

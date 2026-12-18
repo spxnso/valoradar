@@ -8,7 +8,6 @@
 //! Tokens are cached and only refreshed when they are close to expiry, when the
 //! lockfile changes (client restart) or after a 401 from a remote endpoint.
 
-use base64::Engine as _;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -18,7 +17,7 @@ use crate::http::{Http, LocalAuth};
 use crate::util::unix_now;
 
 /// Refresh this many seconds before the advertised TTL elapses.
-const TOKEN_SAFETY_MARGIN: i64 = 60;
+pub(crate) const TOKEN_SAFETY_MARGIN: i64 = 60;
 /// Assumed TTL when the client does not report one.
 const DEFAULT_TOKEN_TTL: i64 = 300;
 
@@ -81,18 +80,22 @@ impl Tokens {
     }
 }
 
-/// Cached credentials plus the lockfile identity they belong to.
+/// Cached credentials plus the identity of the source they belong to.
+///
+/// The source key is `port:password` for the local client (a client restart
+/// changes it) and `rso:{puuid}` for Riot Sign-On (an account switch changes
+/// it), so one store serves both auth sources without ever mixing tokens.
 #[derive(Debug, Default)]
 pub struct AuthState {
     session: Option<Session>,
     tokens: Tokens,
-    client_key: String,
+    source_key: String,
 }
 
 impl AuthState {
-    /// True when a session and fresh tokens exist for this lockfile.
-    pub fn is_ready(&self, lf: &crate::lockfile::Lockfile, now: i64) -> bool {
-        self.session.is_some() && self.client_key == client_key(lf) && self.tokens.is_fresh(now)
+    /// True when a session and fresh tokens exist for this source key.
+    pub fn is_ready(&self, key: &str, now: i64) -> bool {
+        self.session.is_some() && self.source_key == key && self.tokens.is_fresh(now)
     }
 
     /// Own session, if fetched.
@@ -110,23 +113,43 @@ impl AuthState {
         self.tokens = Tokens::default();
     }
 
-    /// Forgets everything; called when the lockfile disappears or changes.
+    /// Forgets everything; called when the credential source disappears or changes.
     pub fn reset(&mut self) {
         self.session = None;
         self.tokens = Tokens::default();
-        self.client_key.clear();
+        self.source_key.clear();
     }
 
-    /// Stores freshly fetched credentials.
-    pub fn apply(&mut self, lf: &crate::lockfile::Lockfile, session: Session, tokens: Tokens) {
-        self.client_key = client_key(lf);
+    /// Stores freshly fetched credentials under their source key.
+    pub fn apply(&mut self, key: &str, session: Session, tokens: Tokens) {
+        self.source_key = key.to_string();
         self.session = Some(session);
         self.tokens = tokens;
     }
 }
 
-fn client_key(lf: &crate::lockfile::Lockfile) -> String {
+/// Source key of the local client: the lockfile's port and password.
+pub fn lockfile_key(lf: &crate::lockfile::Lockfile) -> String {
     format!("{}:{}", lf.port, lf.password)
+}
+
+/// Where the engine's credentials come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthSource {
+    /// The local Riot Client lockfile (desktop).
+    Lockfile,
+    /// Riot Sign-On, the OAuth flow (Android; opt-in on desktop for testing).
+    Rso,
+}
+
+impl AuthSource {
+    /// Label exposed to the frontend through `Meta::auth_method`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lockfile => "lockfile",
+            Self::Rso => "rso",
+        }
+    }
 }
 
 /// Fetches the own session from the local API.
@@ -213,20 +236,9 @@ fn select_entitlements(value: &Value) -> Option<String> {
 
 /// Checks whether a JWT payload contains `needle` (case-insensitive).
 fn jwt_mentions(jwt: &str, needle: &str) -> bool {
-    let mut segments = jwt.split('.');
-    let Some(payload) = segments.nth(1) else {
-        return false;
-    };
-    let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let decoded = engine
-        .decode(payload)
-        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(payload));
-    let Ok(bytes) = decoded else {
-        return false;
-    };
-    String::from_utf8_lossy(&bytes)
-        .to_lowercase()
-        .contains(needle)
+    crate::util::jwt_payload(jwt)
+        .map(|payload| payload.to_string().to_lowercase().contains(needle))
+        .unwrap_or(false)
 }
 
 fn str_field(value: &Value, field: &str) -> Option<String> {
@@ -245,6 +257,7 @@ fn number_field(value: &Value) -> Option<f64> {
 /// Builds a fake JWT with the given payload for tests and mock mode.
 #[cfg(test)]
 fn fake_jwt(payload: &str) -> String {
+    use base64::Engine as _;
     let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     format!("h.{}.s", engine.encode(payload.as_bytes()))
 }
@@ -344,17 +357,18 @@ mod tests {
     }
 
     #[test]
-    fn auth_state_tracks_freshness_and_lockfile_identity() {
+    fn auth_state_tracks_freshness_and_source_identity() {
         let lf = crate::lockfile::Lockfile {
             port: 1,
             password: "pw".into(),
             pid: 2,
         };
+        let key = lockfile_key(&lf);
         let mut state = AuthState::default();
-        assert!(!state.is_ready(&lf, 100));
+        assert!(!state.is_ready(&key, 100));
 
         state.apply(
-            &lf,
+            &key,
             Session {
                 puuid: "p".into(),
                 ..Session::default()
@@ -365,20 +379,21 @@ mod tests {
                 expires_at: 200,
             },
         );
-        assert!(state.is_ready(&lf, 100));
-        assert!(!state.is_ready(&lf, 201));
+        assert!(state.is_ready(&key, 100));
+        assert!(!state.is_ready(&key, 201));
 
         state.expire_tokens();
-        assert!(!state.is_ready(&lf, 100));
+        assert!(!state.is_ready(&key, 100));
         assert!(state.session().is_some());
 
-        let other = crate::lockfile::Lockfile {
+        let other = lockfile_key(&crate::lockfile::Lockfile {
             port: 9,
             password: "pw".into(),
             pid: 2,
-        };
+        });
         assert!(!state.is_ready(&other, 100));
         state.reset();
         assert!(state.session().is_none());
+        assert!(!state.is_ready(&key, 100));
     }
 }

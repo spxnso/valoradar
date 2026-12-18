@@ -14,6 +14,11 @@
 //! bumped on every match change, and [`Shared::claim`] guarantees each PUUID is
 //! attempted at most once per generation. Stats jobs from older generations
 //! observe the mismatch and stop at their next checkpoint.
+//!
+//! The credential source is pluggable: the local lockfile on desktop, Riot
+//! Sign-On ([`crate::rso`]) on Android. Everything below the credential step
+//! is identical, and the RSO path polls only while the app is in the
+//! foreground.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -107,39 +112,18 @@ impl Engine {
     async fn tick(&mut self) -> Duration {
         let now = unix_now();
 
-        // 1. Lockfile: one small file read, never network.
-        let lockfile = match lockfile::read().await {
-            Ok(lockfile) => lockfile,
-            Err(err) => {
-                self.go_offline(&err);
-                return self.interval();
-            }
-        };
-        if self
-            .lockfile
-            .as_ref()
-            .is_some_and(|previous| !previous.same_client(&lockfile))
-        {
-            // The client restarted: every token and session belongs to the old port.
-            self.reset_credentials();
+        // The RSO path polls only while the app is in the foreground:
+        // Android kills background work anyway and every request costs battery.
+        if self.shared.auth_source == auth::AuthSource::Rso && !self.shared.is_active() {
+            return self.interval();
         }
-        if self.local_auth.is_none() {
-            match LocalAuth::new(&lockfile.password) {
-                Ok(local) => self.local_auth = Some(local),
-                Err(err) => {
-                    self.shared
-                        .set_note(format!("lockfile rejected ({})", err.kind()));
-                    return self.interval();
-                }
-            }
-        }
-        self.lockfile = Some(lockfile.clone());
 
-        // 2. Credentials: two local requests, only when missing or stale.
-        if let Err(err) = self.ensure_auth(&lockfile, now).await {
-            self.handle_error(&err);
-            self.shared
-                .set_note(format!("credentials unavailable ({})", err.kind()));
+        // 1-2. Credentials, from the lockfile or from Riot Sign-On.
+        let ready = match self.shared.auth_source {
+            auth::AuthSource::Lockfile => self.acquire_lockfile(now).await,
+            auth::AuthSource::Rso => self.acquire_rso(now).await,
+        };
+        if !ready {
             return self.interval();
         }
         if !self.profile_bootstrapped {
@@ -164,6 +148,85 @@ impl Engine {
         }
         self.shared.apply_overlay();
         self.interval()
+    }
+
+    /// Lockfile credential path (desktop): one file read plus two local
+    /// requests when the session is stale. Returns false when this cycle must
+    /// stop (client absent, credentials unavailable).
+    async fn acquire_lockfile(&mut self, now: i64) -> bool {
+        // 1. Lockfile: one small file read, never network.
+        let lockfile = match lockfile::read().await {
+            Ok(lockfile) => lockfile,
+            Err(err) => {
+                self.go_offline(&err);
+                return false;
+            }
+        };
+        if self
+            .lockfile
+            .as_ref()
+            .is_some_and(|previous| !previous.same_client(&lockfile))
+        {
+            // The client restarted: every token and session belongs to the old port.
+            self.reset_credentials();
+        }
+        if self.local_auth.is_none() {
+            match LocalAuth::new(&lockfile.password) {
+                Ok(local) => self.local_auth = Some(local),
+                Err(err) => {
+                    self.shared
+                        .set_note(format!("lockfile rejected ({})", err.kind()));
+                    return false;
+                }
+            }
+        }
+        self.lockfile = Some(lockfile.clone());
+
+        // 2. Credentials: two local requests, only when missing or stale.
+        if let Err(err) = self.ensure_auth(&lockfile, now).await {
+            self.handle_error(&err);
+            self.shared
+                .set_note(format!("credentials unavailable ({})", err.kind()));
+            return false;
+        }
+        true
+    }
+
+    /// RSO credential path (Android): refreshes the OAuth tokens when stale and
+    /// mirrors them into the shared credential store, so every consumer works
+    /// unchanged. Returns false when this cycle must stop.
+    async fn acquire_rso(&mut self, now: i64) -> bool {
+        match crate::rso::ensure_fresh(&self.shared, now).await {
+            Ok(true) => {}
+            Ok(false) => {
+                self.go_offline_note(crate::rso::signed_out_note(&self.shared));
+                return false;
+            }
+            Err(err) => {
+                self.handle_error(&err);
+                self.shared
+                    .set_note(format!("sign-in refresh failed ({})", err.kind()));
+                return false;
+            }
+        }
+        if let Some((key, session, tokens)) = crate::rso::credentials(&self.shared) {
+            if !read(&self.shared.auth).is_ready(&key, now) {
+                let name = session.riot_id();
+                let puuid = session.puuid.clone();
+                write(&self.shared.auth).apply(&key, session, tokens);
+                self.shared.publish(|snapshot| {
+                    snapshot.self_puuid = puuid;
+                    snapshot.self_name = name;
+                });
+            }
+        }
+        if let Err(err) = self.refresh_remote_auth() {
+            self.handle_error(&err);
+            self.shared
+                .set_note(format!("credentials unavailable ({})", err.kind()));
+            return false;
+        }
+        true
     }
 
     fn interval(&self) -> Duration {
@@ -291,6 +354,17 @@ impl Engine {
     }
 
     fn go_offline(&mut self, err: &Error) {
+        let note = if matches!(err, Error::LockfileMissing { .. }) {
+            "waiting for the Valorant client"
+        } else {
+            "lockfile unreadable"
+        };
+        self.go_offline_note(note);
+    }
+
+    /// Publishes the offline phase with a custom note; the RSO path uses
+    /// "not signed in" instead of a lockfile error.
+    fn go_offline_note(&mut self, note: &str) {
         if let Some(job) = self.stats_job.take() {
             job.abort();
         }
@@ -301,11 +375,6 @@ impl Engine {
         self.remote_auth = None;
         self.remote_auth_key.clear();
         self.lockfile = None;
-        let note = if matches!(err, Error::LockfileMissing { .. }) {
-            "waiting for the Valorant client"
-        } else {
-            "lockfile unreadable"
-        };
         self.shared.publish(|snapshot| {
             snapshot.phase = Phase::Offline;
             snapshot.match_id.clear();
@@ -318,7 +387,8 @@ impl Engine {
     }
 
     async fn ensure_auth(&mut self, lockfile: &Lockfile, now: i64) -> Result<()> {
-        if read(&self.shared.auth).is_ready(lockfile, now) {
+        let key = auth::lockfile_key(lockfile);
+        if read(&self.shared.auth).is_ready(&key, now) {
             return self.refresh_remote_auth();
         }
         let Some(local_auth) = self.local_auth.clone() else {
@@ -328,7 +398,7 @@ impl Engine {
             auth::refresh(&self.shared.http, lockfile.port, &local_auth, now).await?;
         let name = session.riot_id();
         let puuid = session.puuid.clone();
-        write(&self.shared.auth).apply(lockfile, session, tokens);
+        write(&self.shared.auth).apply(&key, session, tokens);
         self.shared.publish(|snapshot| {
             snapshot.self_puuid = puuid;
             snapshot.self_name = name;
@@ -364,6 +434,11 @@ impl Engine {
     fn handle_error(&mut self, err: &Error) {
         if err.is_unauthorized() {
             write(&self.shared.auth).expire_tokens();
+            if self.shared.auth_source == auth::AuthSource::Rso {
+                // The OAuth tokens look fresh locally but Riot rejected them:
+                // force the refresh grant on the next cycle.
+                crate::rso::expire_tokens(&self.shared);
+            }
             self.remote_auth = None;
             self.remote_auth_key.clear();
         }

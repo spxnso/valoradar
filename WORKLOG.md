@@ -897,3 +897,120 @@ lobby; Echo has no reported tier and correctly shows nothing.
 * A tooltip on the badge-placeholder dash: the overlay is click-through, so a
   hover title can never be reached. The `rank-badge-empty` plate already carries
   `title="Unranked"` for the tiers that do reach it.
+
+---
+
+## 2026-12-18 · Chunk 10 — Android companion build (Riot Sign-On)
+
+**Goal.** Ship an Android target of the same app, authenticated with Riot's
+SSO, as a companion to the PC client. Full parity is impossible by platform
+reality: Android has no local Riot Client (no lockfile, no `127.0.0.1` API),
+no overlay window over another app and no passive global keyboard hook.
+
+**Scope decided with the user.** Full companion feature set — live
+agent-select/match state, roster ranks, profile/RR graph, match history,
+store — while the app is foregrounded; the RSO flow built config-ready
+because no Riot-approved client exists yet; the undocumented `pd`/`glz`
+endpoints stay in use with the RSO token (explicitly accepted risk: the same
+endpoints the desktop build already calls with local-client tokens).
+
+**The key architectural finding.** Only two requests ever hit the local
+client (`/chat/v1/session`, `/entitlements/v1/token`); every probe, roster,
+MMR, match and store call already goes to the remote `glz`/`pd` hosts through
+`wire`. The lockfile's only real job is supplying tokens — so Android needed
+a new token source, not a new engine.
+
+**Design.**
+
+- `auth.rs`: `AuthState` is keyed by a generic source key (`port:password`
+  for the lockfile, `rso:{puuid}` for RSO) instead of the lockfile itself,
+  plus an `AuthSource` enum. `Shared::auth` stays the single credential
+  store, so `profile`, `store`, `players`, `matches` and the engine's 401
+  handling work unchanged on both sources.
+- `rso.rs` (new): authorize URL with a CSRF nonce, deep-link callback parsing
+  (state echo enforced), authorization-code and refresh-token exchange
+  (`Wire::post_form`, HTTP Basic), entitlements JWT exchange, own Riot ID
+  from the official account API (`{cluster}.api.riotgames.com/riot/account/
+  v1/accounts/me`), PUUID from the id token, session persisted in
+  `rso-session.json`. The config (`rso.json`) is write-only from
+  Settings → Riot Sign-On; without it every entry point answers
+  `not-configured`.
+- `state.rs`: the tick's credential step dispatches on `AuthSource`
+  (`acquire_lockfile` / `acquire_rso`); the RSO path mirrors tokens into
+  `Shared::auth` and polls only while `Shared::active` (the frontend reports
+  `visibilitychange`). `VALORADAR_AUTH=rso` exercises the flow on desktop.
+- Platform gating follows the `focus.rs` stub pattern: `hotkey.rs` (rdev has
+  no Android backend) and the new `overlay_window.rs` (moved out of
+  `shared.rs`) compile to inert stubs under `cfg(target_os = "android")`;
+  `rdev` became a `cfg(not(target_os = "android"))` dependency.
+- `lib.rs`: `android_main` carries `#[tauri::mobile_entry_point]` (zero-arg;
+  the macro generates the `start_app` symbol the CLI validates plus the JNI
+  bindings) — without it the APK build fails library validation even though
+  the `.so` links fine.
+- Frontend: `SignInPanel` (setup form / sign-in / signed-in card, rendered
+  only when `meta.authMethod === "rso"`), an RSO section in Settings,
+  onboarding reduced to the region step on RSO, desktop banners gated off,
+  the foreground flag reported from `store.ts`, a phone layout block in
+  `styles.css`.
+- Android scaffold: `tauri.android.conf.json` (identifier
+  `app.valoradar.mobile`), `tauri android init`, the deep-link intent-filter
+  in the manifest, mipmaps from the repo's own icon renderer at 1024 px.
+  `gen/android` is now **committed** (`.gitignore` narrowed to keep
+  `local.properties` and build outputs out) because the intent-filter is
+  load-bearing and `android init` wipes manual edits.
+
+**References fetched.** Henrik-3's RSO gist (authorize/token contract,
+Basic-auth code exchange, `openid` + `offline_access` scopes, userinfo) and
+Luc1412's auth-flow gist (entitlements exchange shape); tauri-plugin-deep-link
+2.6.3 and tauri-plugin-opener 2.7.3 sources for the exact Rust APIs
+(`deep_link().on_open_url`, `event.urls()`, `open_url(url, None::<String>)`);
+tauri-macros 2.8.1 `mobile.rs` for the entry-point contract.
+
+**Verification (2026-12-18).**
+
+- Host: `cargo check --all-targets`, `cargo clippy --all-targets -- -D
+  warnings`, `cargo fmt --check`, `cargo test` — **200 passed, 0 failed**
+  (3 opt-in live ignored); `pnpm build` — **94.31 kB JS + 9.45 kB CSS
+  gzipped** (budget 200 kB).
+- Android target: `cargo check --target aarch64-linux-android` passes with
+  NDK 29 (whole crate: tauri 2.13, both plugins, rustls/ring), and the
+  release `.so` for aarch64 links.
+- APK build: **succeeded** — `pnpm tauri android build --apk -t aarch64 --ci`
+  produced `app-universal-release-unsigned.apk` (8.9 MB, unsigned pending a
+  release keystore) once the mobile entry point existed; the first attempt
+  failed library validation without it (addendum below).
+- Not verified: the RSO flow against Riot's real servers (no approved client
+  yet — everything is unit-tested against captured-shaped fixtures and
+  answers `not-configured` without one), on-device behaviour, and the deep
+  link on a physical device or emulator.
+
+**Deliberately not done.**
+
+- Region detection from token claims (no documented claim carries it;
+  the Settings region is the source, as on desktop).
+- Android keystore storage for the refresh token (app-private sandbox for
+  now; hardening follow-up).
+- Background polling / match-start notifications (Android background limits
+  and Play policy; foreground-only by design).
+- A full mobile visual redesign (one phone layout block; the dashboard
+  remains desktop-first above 560 px).
+- iOS (no target, no toolchain; the cfg gates use `target_os = "android"`).
+
+**Files.** `src-tauri/src/rso.rs` (new), `src-tauri/src/overlay_window.rs`
+(new), `src-tauri/src/{auth,state,shared,commands,lib,endpoints,error,http,
+wire,util,hotkey}.rs`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`,
+`src-tauri/tauri.android.conf.json` (new), `src-tauri/gen/android/` (new,
+committed), `src/dashboard/SignInPanel.tsx` (new),
+`src/dashboard/{Dashboard,SettingsPanel,Onboarding}.tsx`,
+`src/lib/{api,types,store}.ts`, `src/styles.css`, `AGENTS.md`, `README.md`,
+`.gitignore`, `WORKLOG.md`.
+
+**Addendum — the APK build needed the mobile entry point.** The first build
+compiled and linked the aarch64 `.so` but failed validation: "does not
+include required runtime symbols … missing the tauri::mobile_entry_point
+macro usage". The macro must sit on a **zero-argument** function (it
+generates `_start_app`, which calls it with no args), so `run(mock: bool)`
+could not carry it directly; `lib.rs` gained a cfg-gated `android_main`
+wrapper that reads `VALORADAR_MOCK` from the environment, exactly like
+`main.rs` does on desktop. Second build: APK assembled in ~4 minutes
+(release `.so` 7.3 MB, APK 8.9 MB unsigned).

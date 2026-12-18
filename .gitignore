@@ -1,6 +1,14 @@
 # Rust / Tauri
 /src-tauri/target
-/src-tauri/gen
+# gen/android is committed on purpose: its manifest carries the RSO deep-link
+# intent-filter, and `tauri android init` would wipe it. Machine-local files
+# and build outputs stay ignored.
+/src-tauri/gen/*
+!/src-tauri/gen/android/
+/src-tauri/gen/android/local.properties
+/src-tauri/gen/android/.gradle/
+/src-tauri/gen/android/build/
+/src-tauri/gen/android/app/build/
 
 # Node
 node_modules

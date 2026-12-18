@@ -201,6 +201,8 @@ pub async fn get_meta(state: State<'_, AppState>) -> Result<Meta, String> {
         // both modes and "cleared" is honestly reported.
         henrik_configured: !state.0.henrik_key().is_empty(),
         version: env!("CARGO_PKG_VERSION").to_string(),
+        auth_method: state.0.auth_source.label().to_string(),
+        rso_configured: crate::rso::status(&state.0).0,
     })
 }
 
@@ -263,6 +265,52 @@ pub async fn flush_cache(state: State<'_, AppState>) -> Result<(), String> {
         .cache
         .flush(crate::util::unix_now())
         .map_err(|err| err.kind().to_string())
+}
+
+/// Stores the RSO client configuration (write-only: the secret never leaves
+/// Rust and is never returned). Answers with the refreshed meta.
+#[tauri::command]
+pub async fn set_rso_config(
+    client_id: String,
+    client_secret: String,
+    redirect_uri: String,
+    state: State<'_, AppState>,
+) -> Result<Meta, String> {
+    let shared = state.shared();
+    crate::rso::set_config(&shared, &client_id, &client_secret, &redirect_uri)
+        .map_err(|err| err.kind().to_string())?;
+    get_meta(state).await
+}
+
+/// Starts the Riot Sign-On login: builds the authorize URL and opens it in
+/// the system browser. The deep link delivers the callback back to Rust.
+#[tauri::command]
+pub async fn rso_login(state: State<'_, AppState>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let shared = state.shared();
+    let url = crate::rso::begin_login(&shared).map_err(|err| err.kind().to_string())?;
+    shared
+        .app
+        .opener()
+        .open_url(url, None::<String>)
+        .map_err(|err| format!("opener: {err}"))?;
+    Ok(())
+}
+
+/// Signs out of Riot Sign-On and drops the persisted session.
+#[tauri::command]
+pub async fn rso_logout(state: State<'_, AppState>) -> Result<(), String> {
+    crate::rso::sign_out(&state.shared());
+    Ok(())
+}
+
+/// Reports whether the app is in the foreground; the Android engine pauses
+/// polling while it is not (the desktop engine ignores this flag).
+#[tauri::command]
+pub async fn set_app_active(active: bool, state: State<'_, AppState>) -> Result<(), String> {
+    state.0.set_active(active);
+    Ok(())
 }
 
 /// Runs the profile refresh once and reports whether it succeeded.

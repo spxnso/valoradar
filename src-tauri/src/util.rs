@@ -140,6 +140,95 @@ pub fn io_error(path: &Path, err: std::io::Error) -> Error {
     Error::Assets(format!("{}: {err}", path.display()))
 }
 
+/// Percent-encodes one form/query component (WHATWG form-urlencoding: space
+/// becomes `+`, everything outside the unreserved set becomes `%XX`).
+pub fn form_component(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(char::from(byte));
+            }
+            b' ' => out.push('+'),
+            _ => {
+                out.push('%');
+                out.push(char::from(HEX[usize::from(byte >> 4)]));
+                out.push(char::from(HEX[usize::from(byte & 0x0F)]));
+            }
+        }
+    }
+    out
+}
+
+/// Serialises key/value pairs as a form body (`a=1&b=2`).
+pub fn form_encode(pairs: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    for (index, (key, value)) in pairs.iter().enumerate() {
+        if index > 0 {
+            out.push('&');
+        }
+        out.push_str(&form_component(key));
+        out.push('=');
+        out.push_str(&form_component(value));
+    }
+    out
+}
+
+/// Decodes one percent-encoded form/query component; `None` when malformed.
+pub fn form_decode(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+            }
+            b'%' => {
+                let hex = bytes.get(index + 1..index + 3)?;
+                let text = std::str::from_utf8(hex).ok()?;
+                out.push(u8::from_str_radix(text, 16).ok()?);
+                index += 3;
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Reads one decoded query parameter from a URL; `None` when absent or malformed.
+pub fn query_param(url: &str, key: &str) -> Option<String> {
+    let query = url.split_once('?')?.1;
+    let query = query.split('#').next().unwrap_or(query);
+    for pair in query.split('&') {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if form_decode(name).as_deref() == Some(key) {
+            return form_decode(value);
+        }
+    }
+    None
+}
+
+/// Decodes the payload segment of a JWT **without** verifying its signature.
+///
+/// Only used for tokens received directly over TLS from Riot (the RSO id
+/// token); verifying against Riot's JWKS would add nothing inside that trust
+/// boundary, and every parser here must stay allocation-light and panick-free.
+pub fn jwt_payload(jwt: &str) -> Option<Value> {
+    use base64::Engine as _;
+    let payload = jwt.split('.').nth(1)?;
+    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(payload))
+        .ok()?;
+    serde_json::from_slice(&decoded).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +320,48 @@ mod tests {
         assert_eq!(round_one(1.24), 1.2);
         assert_eq!(round_one(f64::NAN), 0.0);
         assert_eq!(round_one(f64::INFINITY), 0.0);
+    }
+
+    #[test]
+    fn form_encoding_round_trips() {
+        assert_eq!(form_component("a b+c/d:e"), "a+b%2Bc%2Fd%3Ae");
+        assert_eq!(
+            form_encode(&[
+                ("grant_type", "authorization_code"),
+                ("redirect_uri", "valoradar://rso-callback"),
+            ]),
+            "grant_type=authorization_code&redirect_uri=valoradar%3A%2F%2Frso-callback"
+        );
+        assert_eq!(
+            form_decode("valoradar%3A%2F%2Frso-callback").as_deref(),
+            Some("valoradar://rso-callback")
+        );
+        assert_eq!(form_decode("a+b").as_deref(), Some("a b"));
+        assert_eq!(form_decode("%zz"), None);
+        assert_eq!(form_decode("%4"), None);
+        assert_eq!(form_encode(&[]), "");
+    }
+
+    #[test]
+    fn query_params_are_read_and_decoded() {
+        let url = "valoradar://rso-callback?code=abc%20123&state=xyz#frag";
+        assert_eq!(query_param(url, "code").as_deref(), Some("abc 123"));
+        assert_eq!(query_param(url, "state").as_deref(), Some("xyz"));
+        assert_eq!(query_param(url, "missing"), None);
+        assert_eq!(query_param("valoradar://rso-callback", "code"), None);
+        assert_eq!(query_param("?code=", "code").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn jwt_payload_decodes_the_middle_segment() {
+        use base64::Engine as _;
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let jwt = format!("h.{}.s", engine.encode(br#"{"sub":"puuid-1"}"#));
+        let sub = jwt_payload(&jwt)
+            .and_then(|value| value.get("sub").and_then(Value::as_str).map(str::to_string));
+        assert_eq!(sub.as_deref(), Some("puuid-1"));
+        assert_eq!(jwt_payload("not-a-jwt"), None);
+        assert_eq!(jwt_payload("a.b"), None);
+        assert_eq!(jwt_payload("a.!!!.s"), None);
     }
 }

@@ -141,7 +141,33 @@ impl Wire {
         body: &B,
     ) -> Result<T> {
         let body = serde_json::to_vec(body)?;
-        self.send(scope, host, Method::Post, path, Some(body)).await
+        self.send(
+            scope,
+            host,
+            Method::Post,
+            path,
+            Some(("application/json", body)),
+        )
+        .await
+    }
+
+    /// `POST` a form-urlencoded body (the RSO token exchange) and decode the answer.
+    pub async fn post_form<T: DeserializeOwned>(
+        &self,
+        scope: Scope,
+        host: &str,
+        path: &str,
+        form: &[(&str, &str)],
+    ) -> Result<T> {
+        let body = crate::util::form_encode(form).into_bytes();
+        self.send(
+            scope,
+            host,
+            Method::Post,
+            path,
+            Some(("application/x-www-form-urlencoded", body)),
+        )
+        .await
     }
 
     async fn send<T: DeserializeOwned>(
@@ -150,9 +176,15 @@ impl Wire {
         host: &str,
         method: Method,
         path: &str,
-        body: Option<Vec<u8>>,
+        body: Option<(&str, Vec<u8>)>,
     ) -> Result<T> {
-        let request = self.request_bytes(host, method, path, body.as_deref());
+        let request = self.request_bytes(
+            host,
+            method,
+            path,
+            body.as_ref()
+                .map(|(content_type, bytes)| (*content_type, bytes.as_slice())),
+        );
         let mut pool = self.conn.lock().await;
         let mut last_error = None;
 
@@ -200,9 +232,9 @@ impl Wire {
         host: &str,
         method: Method,
         path: &str,
-        body: Option<&[u8]>,
+        body: Option<(&str, &[u8])>,
     ) -> Vec<u8> {
-        let extra = body.map_or(0, |body| body.len());
+        let extra = body.map_or(0, |(_, bytes)| bytes.len());
         let mut out = Vec::with_capacity(96 + host.len() + path.len() + self.headers.len() + extra);
         out.extend_from_slice(method.as_str().as_bytes());
         out.push(b' ');
@@ -211,14 +243,16 @@ impl Wire {
         out.extend_from_slice(host.as_bytes());
         out.extend_from_slice(b"\r\n");
         out.extend_from_slice(&self.headers);
-        if let Some(body) = body {
-            out.extend_from_slice(b"Content-Type: application/json\r\nContent-Length: ");
-            out.extend_from_slice(body.len().to_string().as_bytes());
+        if let Some((content_type, bytes)) = body {
+            out.extend_from_slice(b"Content-Type: ");
+            out.extend_from_slice(content_type.as_bytes());
+            out.extend_from_slice(b"\r\nContent-Length: ");
+            out.extend_from_slice(bytes.len().to_string().as_bytes());
             out.extend_from_slice(b"\r\n");
         }
         out.extend_from_slice(b"\r\n");
-        if let Some(body) = body {
-            out.extend_from_slice(body);
+        if let Some((_, bytes)) = body {
+            out.extend_from_slice(bytes);
         }
         out
     }
@@ -435,12 +469,40 @@ mod tests {
             "pd.eu.a.pvp.net",
             Method::Post,
             "/name-service/v2/players",
-            Some(br#"["a","b"]"#),
+            Some(("application/json", &br#"["a","b"]"#[..])),
         );
         let text = String::from_utf8(request).unwrap();
         assert!(text.starts_with("POST "), "{text}");
         assert!(text.contains("Content-Length: 9\r\n"), "{text}");
         assert!(text.ends_with("\r\n\r\n[\"a\",\"b\"]"), "{text}");
+    }
+
+    #[test]
+    fn form_posts_carry_the_form_content_type() {
+        let wire = wire();
+        let body =
+            crate::util::form_encode(&[("grant_type", "authorization_code"), ("code", "a b")]);
+        let request = wire.request_bytes(
+            "auth.riotgames.com",
+            Method::Post,
+            "/token",
+            Some(("application/x-www-form-urlencoded", body.as_bytes())),
+        );
+        let text = String::from_utf8(request).unwrap();
+        assert!(text.starts_with("POST /token HTTP/1.1\r\n"), "{text}");
+        assert!(text.contains("Host: auth.riotgames.com\r\n"), "{text}");
+        assert!(
+            text.contains("Content-Type: application/x-www-form-urlencoded\r\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("Content-Length: {}\r\n", body.len())),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("\r\n\r\ngrant_type=authorization_code&code=a+b"),
+            "{text}"
+        );
     }
 
     #[test]

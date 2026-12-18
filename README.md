@@ -5,6 +5,11 @@ select and live matches it shows every player's rank, RR, level and recent form
 in a click-through overlay, and it keeps your own rank, RR curve and match
 history in a normal desktop window.
 
+An **Android companion build** signs in with Riot's SSO instead of the PC client
+lockfile and shows the same dashboard — live agent select and match state while
+the app is open — without the in-game overlay (see
+[Android companion build](#android-companion-build)).
+
 Built with Tauri v2: Rust backend, React + TypeScript frontend.
 
 > **Unofficial and not affiliated with Riot Games.** Valoradar is not endorsed
@@ -119,6 +124,64 @@ Build through the Tauri CLI, not `cargo build --release` directly: the CLI adds
 Tauri's `custom-protocol` feature, without which the binary loads the dev server
 URL instead of the bundled frontend.
 
+## Android companion build
+
+The same repo builds an Android app (`app.valoradar.mobile`) that complements
+the PC client rather than replacing it: VALORANT still runs on the PC, the
+phone shows the dashboard — own profile, rank/RR, match history, store, and
+the live agent-select/match roster while the app is in the foreground.
+
+Differences from the Windows build, by platform reality:
+
+* **Sign-in is Riot Sign-On (RSO)**, not the lockfile: the app opens Riot's
+  login page in the system browser and picks up the redirect through the
+  `valoradar://rso-callback` deep link. The authorization code is exchanged
+  in Rust; tokens never reach the frontend.
+* **No overlay, no scoreboard-key hook.** Android has no overlay window over
+  another app and no passive global keyboard hook; the live roster renders in
+  the dashboard's *Current match* tab instead.
+* **Polling runs only while the app is foregrounded** — Android kills
+  background work anyway.
+* Region comes from Settings (the RSO id token carries no region claim).
+
+### Prerequisites
+
+* Android SDK (platform 37 + build-tools) and **NDK 29**, Java 17+;
+  `ANDROID_HOME` and `NDK_HOME` set.
+* Rust targets: `rustup target add aarch64-linux-android` (the CLI installs
+  the rest on `android init`).
+
+### Build
+
+```bash
+pnpm tauri android init                     # once; regenerates gen/android
+pnpm tauri android build --apk -t aarch64   # APK for one ABI
+# -> src-tauri/gen/android/app/build/outputs/apk/...
+```
+
+`src-tauri/gen/android` is **committed on purpose**: its manifest carries the
+deep-link intent-filter, and re-running `android init` wipes manual edits.
+
+### Riot Sign-On setup (required before first sign-in)
+
+1. Apply for an RSO client in the Riot Developer Portal (approval can take
+   days to weeks). Register the redirect URI `valoradar://rso-callback`
+   exactly — Riot compares it character for character.
+2. In the app: **Settings → Riot Sign-On**, paste the client ID, client secret
+   and redirect URI. The secret is write-only (stored in `rso.json`, never
+   returned to the UI), same pattern as the HenrikDev key.
+3. **Sign in with Riot** on the dashboard. The session persists in
+   `rso-session.json` (refresh token) and renews itself.
+
+Without a registered client every RSO entry point answers `not-configured`
+and the dashboard shows the setup form instead. `VALORADAR_AUTH=rso` exercises
+the whole flow on the desktop build for development.
+
+> **Risk note.** Like the Windows build, the Android app reads Riot's
+> undocumented `pd`/`glz` endpoints — with an RSO token instead of a
+> local-client token. Riot's third-party terms do not sanction this; the calls
+> are read-only and cached, but endpoints can change without notice.
+
 ## How it works
 
 ```
@@ -159,7 +222,9 @@ destroyed when the phase changes back.
 | --- | --- |
 | `endpoints` | every host, base URL and path; region/shard table; lockfile candidates |
 | `lockfile` | locate (both client layouts), parse (JSON and colon formats), poll |
-| `auth` | local session + tokens, expiry handling, 401 recovery |
+| `auth` | local session + tokens, expiry handling, 401 recovery; the shared credential store both auth sources write into |
+| `rso` | Riot Sign-On: authorize URL, code/refresh exchange, entitlements, account identity, session persistence (Android) |
+| `overlay_window` | overlay webview management (desktop; inert stubs on Android) |
 | `http` | pooled local/assets clients, `RiotAuth` header block, scoped TLS bypass |
 | `wire` | exact-case HTTP/1.1 over TLS for the Riot APIs (see below) |
 | `state` | the adaptive polling engine (offline / menu / agent select / match) |
@@ -376,7 +441,12 @@ never steals focus or the mouse.
   app).
 * Player cache: `%APPDATA%\app.valoradar.desktop\players.json`.
 * Static assets: `%APPDATA%\app.valoradar.desktop\assets.json` (24 h TTL).
-* Flags: `--mock` (fake data) — or `VALORADAR_MOCK=1`.
+* Flags: `--mock` (fake data) — or `VALORADAR_MOCK=1`;
+  `VALORADAR_AUTH=rso|lockfile` overrides the credential source (desktop
+  testing of the RSO flow).
+* RSO client config: `rso.json` (write-only via Settings) and session:
+  `rso-session.json`, both in the app data folder (app-private sandbox on
+  Android).
 
 ## Troubleshooting
 
@@ -424,6 +494,20 @@ is filtered before it reaches any `WH_KEYBOARD_LL` hook in this environment (a
 bare C# hook probe sees it no more than the app does), so the end-to-end hold was
 verified with `A` instead. Hardware keystrokes are unaffected; the hook only
 reads them.
+
+### Android verification (2026-12-18)
+
+* `cargo check --target aarch64-linux-android` passes with NDK 29 (whole
+  crate: tauri, both plugins, rustls/ring) and the release `.so` links;
+  `pnpm tauri android build --apk -t aarch64` assembles
+  `app-universal-release-unsigned.apk` (8.9 MB, unsigned pending a release
+  keystore).
+* Host suite stays green: `cargo clippy --all-targets -- -D warnings`,
+  `cargo fmt --check`, `cargo test` (200 passed), `pnpm build`
+  (94.31 kB JS + 9.45 kB CSS gzipped).
+* Not verified: the RSO flow against Riot's real servers (no approved client
+  yet), on-device runtime behaviour, and the deep link on a physical device
+  or emulator.
 
 ## Development
 

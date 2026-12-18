@@ -152,6 +152,55 @@ pub mod henrik_path {
     }
 }
 
+/// Host of Riot Sign-On (RSO): authorize, token and userinfo.
+pub const RSO_HOST: &str = "auth.riotgames.com";
+/// Host that exchanges an RSO access token for the entitlements JWT.
+pub const ENTITLEMENTS_HOST: &str = "entitlements.auth.riotgames.com";
+/// RSO paths.
+pub mod rso_path {
+    /// Authorization endpoint, opened in the system browser.
+    pub const AUTHORIZE: &str = "/authorize";
+    /// Authorization-code and refresh-token exchange.
+    pub const TOKEN: &str = "/token";
+    /// Access-token userinfo (`sub` is the PUUID).
+    pub const USERINFO: &str = "/userinfo";
+}
+/// Entitlements exchange path on [`ENTITLEMENTS_HOST`].
+pub const ENTITLEMENTS_TOKEN_PATH: &str = "/api/token/v1";
+
+/// Builds the RSO authorization URL opened in the system browser.
+///
+/// `state` is the CSRF nonce the deep-link callback must echo back. The scope
+/// defaults to `openid offline_access` in [`crate::rso`]; `openid` is required,
+/// `offline_access` is what makes refresh tokens issued at all.
+pub fn rso_authorize_url(client_id: &str, redirect_uri: &str, scope: &str, state: &str) -> String {
+    let query = crate::util::form_encode(&[
+        ("client_id", client_id),
+        ("redirect_uri", redirect_uri),
+        ("response_type", "code"),
+        ("scope", scope),
+        ("state", state),
+    ]);
+    format!("https://{RSO_HOST}{}?{query}", rso_path::AUTHORIZE)
+}
+
+/// Cluster of the official account API for a region id.
+///
+/// The account API answers identical data from every cluster, so this only
+/// picks the closest one; PBE rides on the Americas cluster.
+pub fn account_cluster(region_id: &str) -> &'static str {
+    match shard_for(region_id) {
+        "eu" => "europe",
+        "ap" | "kr" => "asia",
+        _ => "americas",
+    }
+}
+
+/// Host of the official account API for a region (`{cluster}.api.riotgames.com`).
+pub fn account_host(region_id: &str) -> String {
+    format!("{}.api.riotgames.com", account_cluster(region_id))
+}
+
 /// Paths, all rooted so they can be appended to a base URL directly.
 pub mod path {
     /// Own session (Riot ID + PUUID), local API.
@@ -208,6 +257,10 @@ pub mod path {
 
     /// Riot ID resolution for a list of PUUIDs (POST, read-only lookup).
     pub const NAME_SERVICE: &str = "/name-service/v2/players";
+
+    /// Own account (gameName, tagLine, PUUID) on the official account API.
+    /// Authenticated with the RSO access token, not the game tokens.
+    pub const ACCOUNT_ME: &str = "/riot/account/v1/accounts/me";
 
     /// Latest Valorant client version.
     pub const VERSION: &str = "/v1/version";
@@ -345,6 +398,38 @@ mod tests {
         ] {
             assert!(p.starts_with('/'), "{p}");
         }
+    }
+
+    #[test]
+    fn rso_urls_and_account_clusters_are_well_formed() {
+        let url = rso_authorize_url(
+            "cid",
+            "valoradar://rso-callback",
+            "openid offline_access",
+            "s3cret",
+        );
+        assert!(
+            url.starts_with("https://auth.riotgames.com/authorize?"),
+            "{url}"
+        );
+        assert!(url.contains("client_id=cid"), "{url}");
+        assert!(
+            url.contains("redirect_uri=valoradar%3A%2F%2Frso-callback"),
+            "{url}"
+        );
+        assert!(url.contains("response_type=code"), "{url}");
+        assert!(url.contains("scope=openid+offline_access"), "{url}");
+        assert!(url.contains("state=s3cret"), "{url}");
+        assert_eq!(account_cluster("eu"), "europe");
+        assert_eq!(account_cluster("na"), "americas");
+        assert_eq!(account_cluster("br"), "americas");
+        assert_eq!(account_cluster("latam"), "americas");
+        assert_eq!(account_cluster("pbe"), "americas");
+        assert_eq!(account_cluster("ap"), "asia");
+        assert_eq!(account_cluster("kr"), "asia");
+        assert_eq!(account_host("eu"), "europe.api.riotgames.com");
+        assert!(path::ACCOUNT_ME.starts_with("/riot/account/"));
+        assert_eq!(ENTITLEMENTS_TOKEN_PATH, "/api/token/v1");
     }
 
     #[test]

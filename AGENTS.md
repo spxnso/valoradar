@@ -30,11 +30,18 @@ Instructions for anyone (human or agent) changing this repository.
    `400 INVALID_HEADERS` when those names arrive lowercased; `reqwest` lowercases
    every header name by design. `src-tauri/src/wire.rs` writes the request bytes
    itself and is the only place allowed to do so. `RiotAuth::new` is where the
-   header block is defined.
+   header block is defined. JSON and form-encoded posts alike: the RSO token
+   exchange uses `Wire::post_form`.
 8. **The lockfile has more than one home.** `endpoints::lockfile_paths()` lists
    every known location (ProgramData for older builds, Riot Client config for
    current ones) and the two field orders differ; never hardcode a single path or
    a single field order.
+9. **Two auth sources, one credential store.** Credentials come from the local
+   lockfile (desktop) or Riot Sign-On (`rso`, Android). `Shared::auth` is the
+   single store both write into, keyed by source (`port:password` vs
+   `rso:{puuid}`) — never add a second credential cache. RSO secrets
+   (`rso.json`, `rso-session.json`) are write-only from the UI and are never
+   serialized to the frontend.
 
 ## Commands
 
@@ -56,6 +63,8 @@ pnpm tauri dev             # live mode, needs Valorant running
 pnpm mock                  # dev + --mock (fake lockfile/session/roster/MMR)
 VALORADAR_MOCK=1 pnpm tauri dev
 pnpm tauri build           # release bundle (NSIS) in src-tauri/target/release
+pnpm tauri android init    # once: generates src-tauri/gen/android (wipes manual edits!)
+pnpm tauri android build --apk -t aarch64   # APK, one ABI; needs ANDROID_HOME + NDK_HOME
 ```
 
 `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and
@@ -76,6 +85,7 @@ competitive game.
 | Hidden windows | no React work (`document.hidden` defers notifications) |
 | Roster re-renders | memoised rows; unchanged players keep object identity |
 | Store | three requests per rotation, cached on disk until Riot's own timer expires |
+| Android (RSO) | polls only while the app is foregrounded (`Shared::active`); no overlay webview exists; OAuth refresh grant instead of lockfile reads |
 | Bundle | under 200 KB gzipped JS+CSS |
 | Release binary + resources | well under 15 MB |
 
@@ -92,6 +102,38 @@ Rules that follow from it:
 * The overlay webview is created and destroyed by Rust
   (`Shared::apply_overlay`), never by CSS opacity in the frontend. It must not
   exist in the menu — it is not declared in `tauri.conf.json` on purpose.
+
+## Android target (Riot Sign-On)
+
+`src-tauri/gen/android` is a committed, generated Gradle project
+(`pnpm tauri android init` created it; applicationId `app.valoradar.mobile`
+from `tauri.android.conf.json`, minSdk 24, compileSdk 37). Build with
+`pnpm tauri android build --apk -t aarch64`; needs `ANDROID_HOME` and
+`NDK_HOME` (NDK 29). Re-running `tauri android init` regenerates the project
+and **wipes the manifest's deep-link intent-filter** — the committed copy is
+the reference.
+
+* Android has no Riot Client: no lockfile, no `127.0.0.1` API, no overlay
+  window, no global keyboard hook. `hotkey` and `overlay_window` compile to
+  inert stubs under `cfg(target_os = "android")` (the `focus` non-Windows stub
+  pattern); `rdev` is a `cfg(not(target_os = "android"))` dependency only.
+  Never reintroduce a Windows-only API outside those stubs.
+* Auth is Riot Sign-On (`rso.rs`): system browser + app deep link
+  (`valoradar://rso-callback`, intent-filter in the committed manifest),
+  authorization-code exchange at `auth.riotgames.com/token`, entitlements JWT
+  at `entitlements.auth.riotgames.com`, own Riot ID from the official account
+  API (`{cluster}.api.riotgames.com/riot/account/v1/accounts/me`). The region
+  comes from the settings — the id token carries no region claim.
+* The engine polls only while the app is foregrounded (`Shared::active`,
+  reported by the frontend on `visibilitychange`); Android kills background
+  work regardless.
+* RSO needs a Riot-approved client (`client_id`, `client_secret`, exact
+  `redirect_uri`), entered in Settings → Riot Sign-On (write-only). Without it
+  every RSO entry point answers `not-configured`. `VALORADAR_AUTH=rso`
+  exercises the whole flow on desktop.
+* Calling the undocumented `pd`/`glz` endpoints with an RSO token is a
+  deliberate, user-accepted risk — the same endpoints the desktop app already
+  calls with local-client tokens. Every call stays read-only and cached.
 
 ## Design language: VALORANT Patch 13.06 client
 
@@ -142,7 +184,7 @@ alternative.
 * Rust modules are single-purpose: `lockfile`, `auth`, `state`, `roster`,
   `stats`, `cache`, `assets`, `gamedata`, `modes`, `players`, `profile`,
   `settings`, `shared`, `hotkey`, `mock`, `commands`, `endpoints`, `http`,
-  `wire`, `error`, `util`.
+  `wire`, `error`, `util`, `rso`, `overlay_window`.
 * Agent, map and tier ids resolve **only** through `gamedata`; a queue id
   resolves **only** through `modes`. Never add a second lookup table, never
   render `unknown`/`0` while a mapping or a value is missing: the UI contract is
@@ -171,6 +213,13 @@ src-tauri/src/focus.rs     the only module allowed to use `unsafe`: Win32
                            alt-tab
 src-tauri/src/store.rs     storefront parsing, entitlement/ownership and the
                            rotation-aware on-disk cache
+src-tauri/src/rso.rs     Riot Sign-On auth source (Android; opt-in on desktop)
+src-tauri/src/overlay_window.rs
+                       overlay webview management (desktop; inert stubs on Android)
+src-tauri/gen/android/   generated Gradle project, committed: the manifest holds
+                       the RSO deep-link intent-filter (init wipes it)
+src-tauri/tauri.android.conf.json
+                       Android identifier override (app.valoradar.mobile)
 src-tauri/icons/      generated by scripts/gen-icons.mjs
 scripts/              developer tooling (icon generation)
 ```

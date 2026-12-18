@@ -13,7 +13,7 @@
  */
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { getProfile, getSnapshot, PROFILE_EVENT, SNAPSHOT_EVENT } from "./api";
+import { getProfile, getSnapshot, setAppActive, PROFILE_EVENT, SNAPSHOT_EVENT } from "./api";
 import { loadGameData } from "./gamedata";
 import type { ModeInfo, PlayerView, Profile, Snapshot } from "./types";
 
@@ -92,8 +92,13 @@ function flushDeferred() {
 
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
+    // The Android engine polls only while the app is in the foreground; the
+    // desktop engine ignores this flag.
+    void setAppActive(!document.hidden).catch(() => undefined);
     if (!document.hidden) flushDeferred();
   });
+  // A webview can mount already hidden (Android background start).
+  void setAppActive(!document.hidden).catch(() => undefined);
 }
 
 function deliver(notify: () => void) {

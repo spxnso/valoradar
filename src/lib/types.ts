@@ -338,6 +338,10 @@ export interface Meta {
   version: string;
   /** True when a community-API key is stored (global search is on). */
   henrikConfigured: boolean;
+  /** Credential source: `lockfile` (desktop) or `rso` (Android). */
+  authMethod: string;
+  /** True when an RSO client config is stored (sign-in is possible). */
+  rsoConfigured: boolean;
 }
 
 /* ----------------------------------------------------------------- store */

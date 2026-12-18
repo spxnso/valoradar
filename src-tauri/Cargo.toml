@@ -6,7 +6,7 @@ authors = ["Valoradar contributors"]
 license = "MIT"
 edition = "2021"
 rust-version = "1.77"
-repository = "https://github.com/valoradar/valoradar"
+repository = "https://github.com/spxnso/valoradar"
 
 [lib]
 name = "valoradar_lib"
@@ -35,6 +35,16 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "fs", "m
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 webpki-roots = "1"
+# CSRF nonce for the RSO login (getrandom, not rand: 16 bytes is all we need).
+getrandom = "0.3"
+# Opens the RSO authorize URL in the system browser (Rust-side, no JS API).
+tauri-plugin-opener = "2"
+# Delivers the RSO redirect deep link back into Rust.
+tauri-plugin-deep-link = "2"
+
+# Passive scoreboard-key hook (see `hotkey`): rdev has no Android backend, so
+# both the crate and the hook exist only off Android.
+[target.'cfg(not(target_os = "android"))'.dependencies]
 rdev = "0.5.3"
 
 # Foreground-window gate (see `focus`): three Win32 getters and one event hook,

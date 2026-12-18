@@ -9,9 +9,8 @@ interface OnboardingProps {
   onFinish: () => void;
 }
 
-type Step = 0 | 1 | 2;
-
-const STEPS = ["Region", "Scoreboard key", "Overlay"] as const;
+const DESKTOP_STEPS = ["Region", "Scoreboard key", "Overlay"] as const;
+const RSO_STEPS = ["Region"] as const;
 
 /**
  * First-run flow: region, scoreboard key, overlay placement.
@@ -26,8 +25,13 @@ export const Onboarding = memo(function Onboarding({
   onChange,
   onFinish,
 }: OnboardingProps) {
-  const [step, setStep] = useState<Step>(0);
+  const [step, setStep] = useState(0);
   const [capturing, setCapturing] = useState(false);
+  // The RSO build (Android) has no scoreboard key and no overlay: its first-run
+  // flow is the region only, and sign-in happens on the dashboard afterwards.
+  const rso = meta?.authMethod === "rso";
+  const steps: readonly string[] = rso ? RSO_STEPS : DESKTOP_STEPS;
+  const lastStep = steps.length - 1;
 
   useEffect(() => {
     if (!capturing) return;
@@ -49,16 +53,16 @@ export const Onboarding = memo(function Onboarding({
 
   const next = useCallback(() => {
     setStep((current) => {
-      if (current === 2) {
+      if (current >= lastStep) {
         onFinish();
         return current;
       }
-      return (current + 1) as Step;
+      return current + 1;
     });
-  }, [onFinish]);
+  }, [onFinish, lastStep]);
 
   const back = useCallback(() => {
-    setStep((current) => (current === 0 ? current : ((current - 1) as Step)));
+    setStep((current) => (current === 0 ? current : current - 1));
   }, []);
 
   return (
@@ -69,7 +73,7 @@ export const Onboarding = memo(function Onboarding({
           VALORADAR
         </span>
         <span className="onboarding__step">
-          STEP {step + 1}/{STEPS.length} · {STEPS[step].toUpperCase()}
+          STEP {step + 1}/{steps.length} · {steps[step].toUpperCase()}
         </span>
       </header>
 
@@ -104,7 +108,7 @@ export const Onboarding = memo(function Onboarding({
           </section>
         ) : null}
 
-        {step === 1 ? (
+        {step === 1 && !rso ? (
           <section className="onboarding__pane">
             <p className="eyebrow">02 / SCOREBOARD KEY</p>
             <h1 className="onboarding__title">Hold to look</h1>
@@ -129,7 +133,7 @@ export const Onboarding = memo(function Onboarding({
           </section>
         ) : null}
 
-        {step === 2 ? (
+        {step === 2 && !rso ? (
           <section className="onboarding__pane">
             <p className="eyebrow">03 / OVERLAY</p>
             <h1 className="onboarding__title">Where should it sit?</h1>
@@ -196,7 +200,7 @@ export const Onboarding = memo(function Onboarding({
 
       <footer className="onboarding__foot">
         <div className="onboarding__dots" aria-hidden="true">
-          {STEPS.map((label, index) => (
+          {steps.map((label, index) => (
             <span
               key={label}
               className={index <= step ? "dot dot--on" : "dot"}
@@ -210,7 +214,7 @@ export const Onboarding = memo(function Onboarding({
           </button>
         ) : null}
         <button type="button" className="button" onClick={next}>
-          {step === 2 ? "Start tracking" : "Continue"}
+          {step >= lastStep ? (rso ? "Continue to sign-in" : "Start tracking") : "Continue"}
         </button>
       </footer>
     </div>

@@ -13,6 +13,8 @@
 //! * [`cache`] - per-PUUID cache with TTL, persisted atomically.
 //! * [`profile`] - own profile, RR graph and match history.
 //! * [`shared`] - the snapshot pushed to the frontend.
+//! * [`rso`] - Riot Sign-On auth source (Android; opt-in on desktop).
+//! * [`overlay_window`] - the overlay webview, desktop only (stubbed on Android).
 //! * [`mock`] - deterministic fake data for `--mock`.
 //!
 //! # Safety
@@ -41,9 +43,11 @@ pub mod matches;
 pub mod mock;
 pub mod modes;
 pub mod overlay_ui;
+pub mod overlay_window;
 pub mod players;
 pub mod profile;
 pub mod roster;
+pub mod rso;
 pub mod settings;
 pub mod shared;
 pub mod state;
@@ -57,12 +61,15 @@ use std::time::Duration;
 
 use tauri::Manager;
 
+use crate::auth::AuthSource;
 use crate::commands::AppState;
 use crate::shared::{read, write, Shared, CACHE_FLUSH_INTERVAL_SECS};
 
 /// Builds and runs the desktop app. `mock` enables the fake data driver.
 pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
     let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_deep_link::init())
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
             commands::get_profile,
@@ -82,16 +89,28 @@ pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
             commands::hide_overlay,
             commands::save_overlay_position,
             commands::flush_cache,
+            commands::set_rso_config,
+            commands::rso_login,
+            commands::rso_logout,
+            commands::set_app_active,
         ])
         .setup(move |app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
+            let source = auth_source();
             let shared = Arc::new(Shared::new(
                 app.handle().clone(),
                 data_dir,
                 if mock { "mock" } else { "live" },
+                source,
             )?);
             app.manage(AppState(Arc::clone(&shared)));
+
+            // RSO deep link: the browser returns here with the authorization
+            // code. Exchanged entirely in Rust; the frontend never sees it.
+            if source == AuthSource::Rso {
+                register_deep_link(app.handle(), Arc::clone(&shared));
+            }
 
             // No overlay webview at startup: `Shared::apply_overlay` builds it
             // when agent select begins and destroys it again afterwards.
@@ -123,6 +142,21 @@ pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     Ok(())
+}
+
+/// Android JNI entry point: the generated runtime calls this with no
+/// arguments (mock mode comes from the environment, like `main.rs` does on
+/// desktop). The macro generates the `start_app` symbol the Tauri CLI
+/// validates and the JNI bindings for the configured package name; it reads
+/// the `TAURI_ANDROID_PACKAGE_NAME_*` vars tauri-build sets for Android
+/// targets, which is why the item is cfg-gated.
+#[cfg(target_os = "android")]
+#[tauri::mobile_entry_point]
+pub fn android_main() {
+    let mock = std::env::var("VALORADAR_MOCK").is_ok_and(|v| v == "1");
+    if let Err(err) = run(mock) {
+        eprintln!("valoradar: failed to start: {err}");
+    }
 }
 
 /// Loads static assets once, from cache when fresh, from the CDN otherwise.
@@ -187,4 +221,47 @@ async fn flush_cache_periodically(shared: Arc<Shared>) {
             }
         }
     }
+}
+
+/// Picks the credential source: Riot Sign-On on Android, the local lockfile
+/// elsewhere. `VALORADAR_AUTH=rso|lockfile` overrides the default, which lets
+/// the RSO flow be exercised on desktop without an Android device.
+fn auth_source() -> AuthSource {
+    match std::env::var("VALORADAR_AUTH").as_deref() {
+        Ok("rso") => AuthSource::Rso,
+        Ok("lockfile") => AuthSource::Lockfile,
+        _ if cfg!(target_os = "android") => AuthSource::Rso,
+        _ => AuthSource::Lockfile,
+    }
+}
+
+/// Registers the RSO deep-link handler. The plugin delivers the redirect URL;
+/// the authorization code is exchanged in Rust and never reaches the frontend.
+fn register_deep_link(app: &tauri::AppHandle, shared: Arc<Shared>) {
+    use tauri_plugin_deep_link::DeepLinkExt;
+
+    // Warm start: the plugin emits one event per opened URL.
+    app.deep_link().on_open_url({
+        let shared = Arc::clone(&shared);
+        move |event| {
+            for url in event.urls() {
+                spawn_callback(Arc::clone(&shared), url.to_string());
+            }
+        }
+    });
+    // Cold start: the app was launched by the deep link itself.
+    if let Ok(Some(urls)) = app.deep_link().get_current() {
+        for url in urls {
+            spawn_callback(Arc::clone(&shared), url.to_string());
+        }
+    }
+}
+
+/// Exchanges one deep-link callback URL in the background.
+fn spawn_callback(shared: Arc<Shared>, url: String) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = crate::rso::handle_callback(&shared, &url).await {
+            eprintln!("valoradar: rso callback failed: {err}");
+        }
+    });
 }

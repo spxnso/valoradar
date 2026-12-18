@@ -28,6 +28,7 @@ import {
   WeaponRoll,
 } from "./panels";
 import { PlayerPage, type PlayerTarget } from "./PlayerPage";
+import { SignInPanel } from "./SignInPanel";
 import { PlayerSearch, type SearchTarget } from "./Search";
 import { StorePage } from "./Store";
 import { DiagnosticsBar, SettingsPanel } from "./SettingsPanel";
@@ -244,6 +245,9 @@ export function Dashboard() {
 
   const offline = snapshot.phase === "offline";
   const signedOut = useMemo(() => signedOutNote(snapshot.note.toLowerCase()), [snapshot.note]);
+  // The RSO build (Android) has no local client and no overlay: its signed-out
+  // state is the SignInPanel, not the desktop banners.
+  const rsoAuth = meta?.authMethod === "rso";
   const tab = view.kind === "tabs" ? view.tab : null;
   // The current-match page only exists while a lobby does. Hiding the tab in the
   // menu (and once the match is over) keeps yesterday's roster off the screen:
@@ -326,13 +330,15 @@ export function Dashboard() {
         ) : null}
         <div className="topbar__status">
           <span className={`phase-chip phase-${snapshot.phase}`}>
-            {snapshot.phase === "agent_select"
-              ? "Agent select"
-              : snapshot.phase === "in_match"
-                ? "In match"
-                : snapshot.phase === "menu"
-                  ? "In menu"
-                  : "Offline"}
+            {rsoAuth && !snapshot.selfPuuid
+              ? "Signed out"
+              : snapshot.phase === "agent_select"
+                ? "Agent select"
+                : snapshot.phase === "in_match"
+                  ? "In match"
+                  : snapshot.phase === "menu"
+                    ? "In menu"
+                    : "Offline"}
           </span>
           {snapshot.mode === "mock" ? <span className="chip">Mock</span> : null}
         </div>
@@ -347,20 +353,21 @@ export function Dashboard() {
       </header>
 
       <div className="banners">
-        {offline ? (
+        {offline && !rsoAuth ? (
           <StatusBanner
             tone="info"
             title="VALORANT is not running"
             detail="Start the game to pick up agent select and live matches. Everything below is the last known data."
           />
         ) : null}
-        {signedOut ? (
+        {signedOut && !rsoAuth ? (
           <StatusBanner
             tone="warn"
             title="Riot session not available"
             detail={snapshot.note}
           />
         ) : null}
+        <SignInPanel meta={meta} onMeta={setMeta} />
         {profile.error ? (
           <StatusBanner
             tone="warn"
@@ -484,8 +491,9 @@ export function Dashboard() {
               />
             </section>
             <p className="live-page__hint">
-              The in-game overlay stays click-through: hold the scoreboard key in
-              game, then open a row here to read that player&apos;s history.
+              {rsoAuth
+                ? "Live roster from your Riot session. Open a row to read that player's history."
+                : "The in-game overlay stays click-through: hold the scoreboard key in game, then open a row here to read that player's history."}
             </p>
           </div>
         ) : null}

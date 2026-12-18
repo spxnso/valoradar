@@ -57,6 +57,25 @@ export const getStore = (force = false) => invoke<StoreView>("get_store", { forc
 /** Stores (or clears) the optional community-API key. */
 export const setApiKey = (key: string) => invoke<Meta>("set_api_key", { key });
 
+/**
+ * Stores the RSO client configuration. Write-only: the secret is never
+ * returned, and the fresh meta only says whether a config exists.
+ */
+export const setRsoConfig = (clientId: string, clientSecret: string, redirectUri: string) =>
+  invoke<Meta>("set_rso_config", { clientId, clientSecret, redirectUri });
+
+/** Opens the Riot Sign-On page in the system browser (opened by Rust). */
+export const rsoLogin = () => invoke<void>("rso_login");
+
+/** Signs out of Riot Sign-On and drops the persisted session. */
+export const rsoLogout = () => invoke<void>("rso_logout");
+
+/**
+ * Foreground flag for the Android polling gate. The desktop engine ignores
+ * it; on Android the engine polls only while this is true.
+ */
+export const setAppActive = (active: boolean) => invoke<void>("set_app_active", { active });
+
 /** Event names emitted by the Rust side. */
 export const SNAPSHOT_EVENT = "valoradar://snapshot";
 export const PROFILE_EVENT = "valoradar://profile";

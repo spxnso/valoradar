@@ -15,6 +15,10 @@ pub enum Scope {
     Glz,
     /// `https://valorant-api.com` - static assets.
     Assets,
+    /// `https://auth.riotgames.com` / `entitlements.auth.riotgames.com` - Riot Sign-On.
+    Rso,
+    /// `https://{cluster}.api.riotgames.com` - the official account API.
+    Account,
 }
 
 impl Scope {
@@ -25,6 +29,8 @@ impl Scope {
             Self::Pd => "pd api",
             Self::Glz => "glz api",
             Self::Assets => "valorant-api",
+            Self::Rso => "rso api",
+            Self::Account => "riot account api",
         }
     }
 }
@@ -62,6 +68,8 @@ pub enum Error {
     },
     #[error("no session available")]
     NoSession,
+    #[error("not configured: {0}")]
+    NotConfigured(&'static str),
     #[error("unexpected response shape for {0}")]
     Shape(&'static str),
     #[error("static assets unavailable: {0}")]
@@ -117,6 +125,7 @@ impl Error {
             Self::Status { .. } => "status",
             Self::MissingField { .. } => "missing-field",
             Self::NoSession => "no-session",
+            Self::NotConfigured(_) => "not-configured",
             Self::Shape(_) => "shape",
             Self::Assets(_) => "assets",
             Self::Timeout { .. } => "timeout",
@@ -157,6 +166,19 @@ mod tests {
         assert!(Error::status(Scope::Pd, 503, "/mmr").is_transient());
         assert!(Error::status(Scope::Pd, 429, "/mmr").is_transient());
         assert!(!Error::status(Scope::Pd, 400, "/mmr").is_transient());
+    }
+
+    #[test]
+    fn rso_scopes_and_not_configured_have_labels() {
+        assert_eq!(
+            Error::status(Scope::Rso, 400, "/token").scope_label(),
+            Some("rso api")
+        );
+        assert_eq!(
+            Error::status(Scope::Account, 403, "/riot/account/v1/accounts/me").scope_label(),
+            Some("riot account api")
+        );
+        assert_eq!(Error::NotConfigured("rso").kind(), "not-configured");
     }
 
     #[test]

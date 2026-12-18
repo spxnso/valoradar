@@ -40,7 +40,7 @@ pub const CLIENT_PLATFORM_HEADER: &str = "X-Riot-ClientPlatform";
 /// Header carrying the client version string.
 pub const CLIENT_VERSION_HEADER: &str = "X-Riot-ClientVersion";
 /// Header identifying the app; Riot's gateway is tolerant about this one.
-const USER_AGENT: &str = concat!("Valoradar/", env!("CARGO_PKG_VERSION"));
+pub(crate) const USER_AGENT: &str = concat!("Valoradar/", env!("CARGO_PKG_VERSION"));
 
 /// Basic-auth headers for the local API, rebuilt when the lockfile changes.
 #[derive(Debug, Clone)]
@@ -102,7 +102,7 @@ impl RiotAuth {
 }
 
 /// Appends one `Name: value\r\n` line to a serialized header block.
-fn push_header(out: &mut Vec<u8>, name: &str, value: &str) {
+pub(crate) fn push_header(out: &mut Vec<u8>, name: &str, value: &str) {
     out.extend_from_slice(name.as_bytes());
     out.extend_from_slice(b": ");
     out.extend_from_slice(value.as_bytes());
@@ -181,6 +181,11 @@ impl Http {
     /// Total number of HTTP requests issued since start (diagnostics).
     pub fn request_count(&self) -> u64 {
         self.requests.load(Ordering::Relaxed)
+    }
+
+    /// Records one request issued outside the pooled clients (the RSO wires).
+    pub(crate) fn count_request(&self) {
+        self.requests.fetch_add(1, Ordering::Relaxed);
     }
 
     /// `GET` against the local client API.
@@ -314,8 +319,12 @@ pub fn path_label(path: &str) -> &'static str {
         "/name-service"
     } else if path.contains("/chat/") {
         "/chat"
-    } else if path.contains("/entitlements/") {
+    } else if path.contains("/entitlements/") || path.contains("/api/token") {
         "/entitlements"
+    } else if path.contains("/riot/account/") {
+        "/account"
+    } else if matches!(path, "/token" | "/userinfo" | "/authorize") {
+        "/rso"
     } else {
         "empty response"
     }
@@ -381,6 +390,9 @@ mod tests {
         assert_eq!(path_label("/name-service/v2/players"), "/name-service");
         assert_eq!(path_label("/chat/v1/session"), "/chat");
         assert_eq!(path_label("/entitlements/v1/token"), "/entitlements");
+        assert_eq!(path_label("/api/token/v1"), "/entitlements");
+        assert_eq!(path_label("/token"), "/rso");
+        assert_eq!(path_label("/riot/account/v1/accounts/me"), "/account");
         assert_eq!(path_label("/v1/agents"), "empty response");
     }
 }
