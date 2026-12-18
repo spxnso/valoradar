@@ -194,6 +194,25 @@ pub const MODES: &[ModeSpec] = &[
         team_based: true,
         columns: SCORE_ONLY,
     },
+    // The Skirmish blueprints name the family, never the format (1v1, 2v2, …),
+    // and a live match reports nothing but that blueprint. The family ids
+    // therefore carry the family name: one Skirmish match is rendered as
+    // "Skirmish" rather than invented as a 2v2, and a queue id learned during
+    // agent select (`skirmish2v2`) still names the exact format.
+    ModeSpec {
+        queue: "skirmish",
+        name: "Skirmish",
+        ranked: false,
+        team_based: true,
+        columns: SCORE_ONLY,
+    },
+    ModeSpec {
+        queue: "skirmishascension",
+        name: "Skirmish: Ascension",
+        ranked: false,
+        team_based: true,
+        columns: SCORE_ONLY,
+    },
     // Deathmatch has no rounds, no teams and no ladder: kills are the score.
     ModeSpec {
         queue: "deathmatch",
@@ -306,7 +325,9 @@ fn prettify(queue: &str) -> String {
 ///
 /// `/Game/GameModes/Bomb/BombGameMode.BombGameMode_C` -> `competitive` is *not*
 /// derivable, so this only handles the modes whose blueprint names the queue
-/// unambiguously (deathmatch, range, …). Everything else keeps its `queueID`.
+/// unambiguously (deathmatch, …). Skirmish is the exception that returns a
+/// family id, because its blueprint names the mode but never the format.
+/// Everything else keeps its `queueID`.
 fn queue_from_game_mode(raw: &str) -> Option<&'static str> {
     let lower = raw.to_ascii_lowercase();
     if lower.contains("hurm") {
@@ -322,6 +343,13 @@ fn queue_from_game_mode(raw: &str) -> Option<&'static str> {
         Some("gauntlet")
     } else if lower.contains("abilitydraft") {
         Some("abilitydraftarena")
+    } else if lower.contains("skirmishascension") {
+        Some("skirmishascension")
+    } else if lower.contains("skirmish") {
+        // `/Game/GameModes/Skirmish/SkirmishGameMode.SkirmishGameMode_C`: the
+        // only mode marker a Duel-map match ever sends, and the one place a
+        // Skirmish match used to come out as `Unknown mode`.
+        Some("skirmish")
     } else if lower.contains("swiftplay") {
         Some("swiftplay")
     } else if lower.contains("spikerush") {
@@ -566,6 +594,47 @@ mod tests {
             &json!({"ModeID": "/Game/GameModes/Gauntlet/GauntletGameMode.GauntletGameMode_C"}),
         );
         assert_eq!(gauntlet.queue, "gauntlet");
+    }
+
+    #[test]
+    fn a_live_skirmish_match_resolves_through_its_blueprint() {
+        // Verbatim from a Duel_3 match (`/Game/Maps/Duel/Duel_3/Skirmish_C`):
+        // the payload carries no queue id at all, so the blueprint is the only
+        // mode marker there is.
+        let skirmish = detect(&json!({
+            "MatchID": "48de295e-0526-46e6-b1e1-1a08eb13bed1",
+            "ModeID": "/Game/GameModes/Skirmish/SkirmishGameMode.SkirmishGameMode_C"
+        }));
+        assert_eq!(skirmish.queue, "skirmish");
+        assert_eq!(skirmish.name, "Skirmish");
+        assert!(skirmish.known);
+        assert!(skirmish.team_based && !skirmish.ranked);
+
+        // The sibling blueprint must not be swallowed by the plain Skirmish arm.
+        let ascension = detect(&json!({
+            "ModeID": "/Game/GameModes/SkirmishAscension/SkirmishAscensionGameMode.SkirmishAscensionGameMode_C"
+        }));
+        assert_eq!(ascension.queue, "skirmishascension");
+        assert_eq!(ascension.name, "Skirmish: Ascension");
+        assert!(ascension.known);
+
+        // An explicit queue id still wins: agent select knows the format, the
+        // blueprint never does.
+        let precise = detect(&json!({
+            "QueueID": "skirmish2v2",
+            "ModeID": "/Game/GameModes/Skirmish/SkirmishGameMode.SkirmishGameMode_C"
+        }));
+        assert_eq!(precise.queue, "skirmish2v2");
+        assert_eq!(precise.name, "Skirmish 2v2");
+
+        // A blueprint outside the registry still degrades instead of guessing,
+        // and a presumably malformed one must not be read as a mode either.
+        let range = detect(&json!({
+            "ModeID": "/Game/GameModes/Range/RangeGameMode.RangeGameMode_C"
+        }));
+        assert!(!range.known);
+        assert_eq!(range.name, "Unknown mode");
+        assert!(!detect(&json!({"ModeID": "", "QueueID": "  "})).known);
     }
 
     #[test]
