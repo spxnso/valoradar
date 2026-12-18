@@ -65,6 +65,8 @@ VALORADAR_MOCK=1 pnpm tauri dev
 pnpm tauri build           # release bundle (NSIS) in src-tauri/target/release
 pnpm tauri android init    # once: generates src-tauri/gen/android (wipes manual edits!)
 pnpm tauri android build --apk -t aarch64   # APK, one ABI; needs ANDROID_HOME + NDK_HOME
+node scripts/bump-version.mjs <semver>      # sync tauri.conf.json + Cargo.toml + Cargo.lock
+git tag v<semver> && git push origin v<semver>   # CI (.github/workflows/release.yml) builds the NSIS .exe into a GitHub Release
 ```
 
 `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and

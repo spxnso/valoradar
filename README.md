@@ -509,6 +509,26 @@ reads them.
   yet), on-device runtime behaviour, and the deep link on a physical device
   or emulator.
 
+## Releasing
+
+The app version lives in `src-tauri/tauri.conf.json` — Tauri's schema recommends
+managing versioning in the config, with `Cargo.toml` as fallback. The bump script
+keeps all three version fields in sync:
+
+```bash
+node scripts/bump-version.mjs 0.2.0    # tauri.conf.json + Cargo.toml + Cargo.lock
+git add -A && git commit -m "Bump version to 0.2.0"
+git tag v0.2.0 && git push origin main v0.2.0
+```
+
+Pushing a `v*` tag triggers `.github/workflows/release.yml`: a `windows-latest`
+runner installs Node, pnpm and Rust, **verifies the tag matches the config
+version** (a mismatch fails the build instead of publishing a mismatched
+installer), builds through the official `tauri-action`, and publishes the NSIS
+installer (`Valoradar_<version>_x64-setup.exe`) to a GitHub Release named after
+the tag. The Actions tab's *Run workflow* button (`workflow_dispatch`) releases
+the current config version without pushing a tag first.
+
 ## Development
 
 ```bash
