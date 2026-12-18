@@ -1014,3 +1014,43 @@ could not carry it directly; `lib.rs` gained a cfg-gated `android_main`
 wrapper that reads `VALORADAR_MOCK` from the environment, exactly like
 `main.rs` does on desktop. Second build: APK assembled in ~4 minutes
 (release `.so` 7.3 MB, APK 8.9 MB unsigned).
+
+---
+
+## 2026-12-18 · Chunk 11 — CI releases (version tag → GitHub Release with the .exe)
+
+**Goal.** Publish the Windows installer through GitHub Actions on version tags,
+using Tauri's recommended version management.
+
+**Research.** Tauri's config schema: `version` in `tauri.conf.json` is the
+recommended source of truth (Cargo.toml is only the fallback). The official
+`tauri-apps/tauri-action` (now `@v1`) builds on a runner and creates or updates
+a GitHub Release, resolving the `__VERSION__` placeholder from the config.
+
+**Setup.**
+
+- `.github/workflows/release.yml`: triggers on `v*` tag pushes and
+  `workflow_dispatch`; `windows-latest` runner; setup-node (lts),
+  `pnpm/action-setup` (v12, matching the local toolchain and lockfileVersion
+  9.0), `dtolnay/rust-toolchain@stable`; a guard step **fails the build when
+  the pushed tag does not equal `v<tauri.conf.json version>`**; then
+  `pnpm install --frozen-lockfile` and `tauri-action@v1` (tag/release name from
+  the resolved tag, `generateReleaseNotes`, `contents: write`).
+- `scripts/bump-version.mjs`: syncs `tauri.conf.json` + `Cargo.toml` +
+  `Cargo.lock`. Tested on copies: bumps all three, refuses no-op runs and
+  invalid semver.
+- README "Releasing" section and AGENTS.md command entries document the flow.
+
+**Verification (2026-12-18).** Pushed tag `v0.1.0`; run #1 passed every step
+(including the tag/version guard and the frozen-lockfile install) and published
+release **Valoradar v0.1.0** with `Valoradar_0.1.0_x64-setup.exe` (2.33 MB):
+https://github.com/spxnso/valoradar/releases/tag/v0.1.0 — about 10 minutes on
+the hosted runner (release profile + LTO).
+
+**Not done.** Android APK in CI (needs SDK/NDK setup actions; the local APK
+build is documented in chunk 10 instead). Installer signing (needs a code
+signing certificate; the .exe is unsigned, same as local builds, so SmartScreen
+will warn on first run).
+
+**Files.** `.github/workflows/release.yml` (new), `scripts/bump-version.mjs`
+(new), `README.md`, `AGENTS.md`, `WORKLOG.md`.
