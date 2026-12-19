@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { AgentIcon } from "../components/AgentIcon";
 import { RankBadge } from "../components/RankBadge";
 import { Sparkline } from "../components/Sparkline";
@@ -391,6 +391,176 @@ export const MatchTable = memo(function MatchTable({
   );
 });
 
+/* ---------------------------------------------------------- match filters */
+
+/** One narrow-or-nothing choice per facet; `all` means unfiltered. */
+export interface MatchFilter {
+  outcome: "all" | "win" | "loss";
+  mode: string;
+  map: string;
+  agent: string;
+}
+
+export const NO_MATCH_FILTER: MatchFilter = {
+  outcome: "all",
+  mode: "all",
+  map: "all",
+  agent: "all",
+};
+
+/** True when any facet narrows the list. */
+export function matchFilterActive(filter: MatchFilter): boolean {
+  return (
+    filter.outcome !== "all" ||
+    filter.mode !== "all" ||
+    filter.map !== "all" ||
+    filter.agent !== "all"
+  );
+}
+
+/**
+ * Rows of the loaded history that fit the filter. Pure in-memory derivation
+ * over rows already loaded — no extra request, no second source of truth.
+ * Map facets compare the same display label the table renders.
+ */
+export function filterMatches(
+  matches: MatchRow[],
+  filter: MatchFilter,
+  data: GameData,
+): MatchRow[] {
+  if (!matchFilterActive(filter)) return matches;
+  return matches.filter((match) => {
+    if (filter.outcome !== "all" && match.outcome !== filter.outcome) return false;
+    if (filter.mode !== "all" && (match.mode || match.queue) !== filter.mode) return false;
+    if (filter.map !== "all" && mapLabel(data, match.mapId, match.map) !== filter.map) {
+      return false;
+    }
+    if (filter.agent !== "all" && match.agent !== filter.agent) return false;
+    return true;
+  });
+}
+
+/** Sorted unique non-empty values, so facet options never duplicate. */
+function distinct(values: string[]): string[] {
+  return [...new Set(values.filter((value) => value.trim() !== ""))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+}
+
+interface MatchFiltersProps {
+  /** Full loaded history — the facet options come from it. */
+  matches: MatchRow[];
+  filter: MatchFilter;
+  /** Rows left after filtering, for the count readout. */
+  shown: number;
+  onChange: (filter: MatchFilter) => void;
+}
+
+/**
+ * Filter bar for the matches tab: result, mode, map and agent facets over the
+ * loaded history. A chosen value stays selectable even when a refresh drops
+ * it from the options, so the control never glitches to blank.
+ */
+export const MatchFilters = memo(function MatchFilters({
+  matches,
+  filter,
+  shown,
+  onChange,
+}: MatchFiltersProps) {
+  const data = useGameData();
+  const modes = useMemo(() => distinct(matches.map((m) => m.mode || m.queue)), [matches]);
+  const maps = useMemo(
+    () => distinct(matches.map((m) => mapLabel(data, m.mapId, m.map))),
+    [matches, data],
+  );
+  const agents = useMemo(() => distinct(matches.map((m) => m.agent)), [matches]);
+
+  /** Options plus the current value when a refresh dropped it. */
+  const options = (values: string[], current: string): string[] =>
+    current !== "all" && !values.includes(current)
+      ? [...values, current].sort((a, b) => a.localeCompare(b))
+      : values;
+
+  const set = (patch: Partial<MatchFilter>) => onChange({ ...filter, ...patch });
+  const active = matchFilterActive(filter);
+
+  return (
+    <div className="match-filters" role="group" aria-label="Match filters">
+      <label className="match-filters__field">
+        <span className="match-filters__label">Result</span>
+        <span className="match-filters__select">
+          <select
+            value={filter.outcome}
+            onChange={(event) =>
+              set({ outcome: event.target.value as MatchFilter["outcome"] })
+            }
+          >
+            <option value="all">All</option>
+            <option value="win">Wins</option>
+            <option value="loss">Losses</option>
+          </select>
+        </span>
+      </label>
+      <label className="match-filters__field">
+        <span className="match-filters__label">Mode</span>
+        <span className="match-filters__select">
+          <select
+            value={filter.mode}
+            onChange={(event) => set({ mode: event.target.value })}
+          >
+            <option value="all">All modes</option>
+            {options(modes, filter.mode).map((mode) => (
+              <option key={mode} value={mode}>
+                {mode}
+              </option>
+            ))}
+          </select>
+        </span>
+      </label>
+      <label className="match-filters__field">
+        <span className="match-filters__label">Map</span>
+        <span className="match-filters__select">
+          <select
+            value={filter.map}
+            onChange={(event) => set({ map: event.target.value })}
+          >
+            <option value="all">All maps</option>
+            {options(maps, filter.map).map((map) => (
+              <option key={map} value={map}>
+                {map}
+              </option>
+            ))}
+          </select>
+        </span>
+      </label>
+      <label className="match-filters__field">
+        <span className="match-filters__label">Agent</span>
+        <span className="match-filters__select">
+          <select
+            value={filter.agent}
+            onChange={(event) => set({ agent: event.target.value })}
+          >
+            <option value="all">All agents</option>
+            {options(agents, filter.agent).map((agent) => (
+              <option key={agent} value={agent}>
+                {agent}
+              </option>
+            ))}
+          </select>
+        </span>
+      </label>
+      <span className="match-filters__count">
+        {shown} of {matches.length}
+      </span>
+      {active ? (
+        <button className="link" onClick={() => onChange(NO_MATCH_FILTER)}>
+          Reset
+        </button>
+      ) : null}
+    </div>
+  );
+});
+
 /* ---------------------------------------------------------- match summary */
 
 interface SummaryProps {
@@ -640,9 +810,7 @@ export const LiveRoster = memo(function LiveRoster({
         <span />
         <span>Player</span>
         <span>Agent</span>
-        <span className={mode.ranked ? undefined : "num"}>
-          {mode.ranked ? "Rank · RR" : "Level"}
-        </span>
+        <span className="num">{mode.ranked ? "RR" : "Level"}</span>
         <span className="num">K/D</span>
         <span className="num">WR</span>
         <span className="num">HS</span>
@@ -701,6 +869,18 @@ const LiveRow = memo(function LiveRow({ player, ranked, onSelect }: LiveRowProps
         <span className="live__name">
           <span className={hiddenId ? "live__name--hidden" : undefined}>{name}</span>
           {player.tag ? <span className="live__tag">#{player.tag}</span> : null}
+          {/* A tier is a property of the player, not of the queue: the badge
+              rides beside the Riot ID in every mode, the way the client pairs
+              the rank icon with a name and the way the overlay shows it. */}
+          {player.rankTier > 0 ? (
+            <RankBadge
+              tier={player.rankTier}
+              icon={player.rankIcon}
+              color={player.rankColor}
+              name={player.rankName}
+              size={16}
+            />
+          ) : null}
           {hiddenId ? (
             <span className="party" title="Riot hides this player's Riot ID">
               INC
@@ -715,20 +895,9 @@ const LiveRow = memo(function LiveRow({ player, ranked, onSelect }: LiveRowProps
         </span>
         <span className="live__agent">{player.agent || DASH}</span>
         {ranked ? (
+          // The badge moved beside the name (every mode); the ranked column
+          // keeps the RR number, dashed when Riot reports none.
           <span className="live__rank">
-            {player.rankTier > 0 ? (
-              <RankBadge
-                tier={player.rankTier}
-                icon={player.rankIcon}
-                color={player.rankColor}
-                name={player.rankName}
-                size={18}
-              />
-            ) : (
-              // No rank yet (placement, brand-new account): a muted dash, never
-              // an empty badge box that reads as a rendering bug.
-              <span className="vr-dash">{DASH}</span>
-            )}
             <span className="live__rr">
               {player.rr === null ? DASH : `${player.rr} RR`}
             </span>

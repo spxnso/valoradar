@@ -1499,6 +1499,86 @@ body {
   align-items: start;
 }
 
+/* Match filter bar: a flat hairline strip above the summary, same language as
+   the status banners. Facet labels are the 10px letterspaced capitals; the
+   selects reuse the field control colors with a CSS chevron (no native arrow). */
+.match-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  background: var(--vr-panel);
+  border: var(--vr-hairline) solid var(--vr-line);
+}
+
+.match-filters__field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.match-filters__label {
+  font-family: var(--vr-font);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: var(--vr-tracking-label);
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--vr-muted);
+}
+
+.match-filters__select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.match-filters__select::after {
+  content: "";
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin-top: -4px;
+  border-right: 1px solid var(--vr-muted);
+  border-bottom: 1px solid var(--vr-muted);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.match-filters__select select {
+  appearance: none;
+  max-width: 190px;
+  padding: 5px 26px 5px 9px;
+  background: var(--vr-canvas);
+  border: var(--vr-hairline) solid var(--vr-line-strong);
+  color: var(--vr-text);
+  font-family: var(--vr-font-ui);
+  font-size: var(--vr-text-ui-sm);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+
+.match-filters__select select:focus {
+  border-color: var(--vr-red);
+  outline: none;
+}
+
+.match-filters__count {
+  margin-left: auto;
+  font-size: var(--vr-text-ui-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--vr-muted);
+}
+
+.match-filters .link {
+  align-self: center;
+}
+
 .summary {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -2550,6 +2630,14 @@ body {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* The rank badge rides beside the Riot ID in every mode; keep it whole and
+   optically centered against the baseline-aligned name. */
+.live__name .rank-badge {
+  flex-shrink: 0;
+  align-self: center;
+  margin-left: 5px;
 }
 
 .live__tag {

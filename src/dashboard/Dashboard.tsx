@@ -25,8 +25,12 @@ import {
   EmptyState,
   LiveRoster,
   MapRoll,
+  MatchFilters,
   MatchSummary,
   MatchTable,
+  filterMatches,
+  NO_MATCH_FILTER,
+  type MatchFilter,
   RecentForm,
   rollMaps,
   RrGraph,
@@ -303,6 +307,12 @@ export function Dashboard() {
     () => rollMaps(profile.matches, gameData),
     [profile.matches, gameData],
   );
+  // Matches-tab facets: derived in memory from the loaded rows.
+  const [matchFilter, setMatchFilter] = useState<MatchFilter>(NO_MATCH_FILTER);
+  const filteredMatches = useMemo(
+    () => filterMatches(profile.matches, matchFilter, gameData),
+    [profile.matches, matchFilter, gameData],
+  );
   // `openEntry` is what the directory rows fall back to when a search result has
   // no Riot ID; retained so a row always opens *something*.
   void openEntry;
@@ -511,13 +521,20 @@ export function Dashboard() {
 
         {tab === "matches" ? (
           <div className="matches">
-            <MatchSummary matches={profile.matches} />
+            <MatchFilters
+              matches={profile.matches}
+              filter={matchFilter}
+              shown={filteredMatches.length}
+              onChange={setMatchFilter}
+            />
+            <MatchSummary matches={filteredMatches} />
             <div className="matches__grid">
               <section className="card">
                 <div className="card-head">
                   <h2 className="card-title">Recent matches</h2>
                   <span className="card-hint">
-                    {profile.matches.length} loaded · click a row for the scoreboard
+                    {filteredMatches.length} of {profile.matches.length} loaded · click a
+                    row for the scoreboard
                   </span>
                 </div>
                 {profile.matches.length === 0 ? (
@@ -525,9 +542,14 @@ export function Dashboard() {
                     title="No matches to show"
                     detail="Every mode appears here with kills, headshots and RR where the ladder applies."
                   />
+                ) : filteredMatches.length === 0 ? (
+                  <EmptyState
+                    title="No matches fit these filters"
+                    detail="Reset the filters to see the loaded history again."
+                  />
                 ) : (
                   <MatchTable
-                    matches={profile.matches}
+                    matches={filteredMatches}
                     onOpen={(matchId) => openMatch(matchId)}
                   />
                 )}

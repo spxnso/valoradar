@@ -17,10 +17,13 @@ use crate::stats::{self, MatchDetail, RrPoint};
 use crate::util::json_path;
 use crate::util::unix_now;
 
-/// Matches shown in the dashboard history.
-const HISTORY_LEN: usize = 10;
-/// RR points shown in the graph.
-const RR_HISTORY_LEN: usize = 20;
+/// Matches shown in the dashboard history. Details are read through the
+/// on-disk match store, so a refresh only pays for matches played since the
+/// last one; the first refresh after this grew pays once per older match.
+const HISTORY_LEN: usize = 30;
+/// RR points shown in the graph and matched against history rows for the
+/// per-match RR delta; kept at the history length so ranked rows do not dash.
+const RR_HISTORY_LEN: usize = 30;
 /// Matches aggregated into K/D and win rate.
 const RECENT_LEN: usize = 5;
 

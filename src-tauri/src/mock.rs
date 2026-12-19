@@ -372,7 +372,9 @@ fn seed_directory(shared: &Shared) {
         .put_name("mock-player-79", "Kayo", "NA1", now - 1_200);
 }
 
-/// Publishes the fake own profile: one row per mode, newest first.
+/// Publishes the fake own profile: fourteen rows across the mode families,
+/// newest first, so the history filters and the beyond-ten list can be
+/// exercised offline.
 pub fn publish_profile(shared: &Arc<Shared>) {
     let assets = shared.assets();
     let tier = 20;
@@ -392,8 +394,9 @@ pub fn publish_profile(shared: &Arc<Shared>) {
         });
     }
 
-    // One row per mode, plus the unknown-queue case the registry has to survive.
-    let rows: [(&str, &str, Option<i64>, bool); 8] = [
+    // Fourteen rows across the modes, plus the unknown-queue case the
+    // registry has to survive; maps and agents cycle per index.
+    let rows: [(&str, &str, Option<i64>, bool); 14] = [
         ("competitive", "win", Some(21), true),
         ("competitive", "loss", Some(-14), false),
         ("competitive", "win", Some(17), true),
@@ -402,6 +405,12 @@ pub fn publish_profile(shared: &Arc<Shared>) {
         ("unrated", "loss", None, false),
         ("abilitydraftarena", "win", None, true),
         ("future_mode_9000", "none", None, false),
+        ("competitive", "loss", Some(-18), false),
+        ("competitive", "win", Some(12), true),
+        ("unrated", "win", None, true),
+        ("deathmatch", "none", None, false),
+        ("hurm", "loss", None, false),
+        ("competitive", "win", Some(19), true),
     ];
     let agents = agent_pool();
     let matches: Vec<MatchRow> = rows
@@ -1205,7 +1214,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fake_history_has_one_row_per_mode_including_an_unknown_one() {
+    fn the_fake_history_spans_the_modes_including_an_unknown_one() {
         let rows: Vec<&str> = [
             "competitive",
             "competitive",
@@ -1215,9 +1224,15 @@ mod tests {
             "unrated",
             "abilitydraftarena",
             "future_mode_9000",
+            "competitive",
+            "competitive",
+            "unrated",
+            "deathmatch",
+            "hurm",
+            "competitive",
         ]
         .to_vec();
-        assert_eq!(rows.len(), 8);
+        assert_eq!(rows.len(), 14, "more than ten rows exercise the list");
         assert!(rows.contains(&"hurm"), "team deathmatch spelling");
         assert!(rows.contains(&"future_mode_9000"), "unknown mode");
     }

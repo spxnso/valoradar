@@ -1272,3 +1272,42 @@ one: "A new update is available", with the release notes rendered as markdown.
 `src/dashboard/updates.tsx`, `src/dashboard/Dashboard.tsx`, `src/styles.css`,
 `src-tauri/src/updater.rs`, `src-tauri/src/commands.rs`,
 `src-tauri/src/endpoints.rs`, `src-tauri/src/lib.rs`, `WORKLOG.md`.
+
+## 2026-12-19 · Chunk 15 — Rank in the Current match tab, match filters, history beyond ten
+
+**Request.** Show the rank in the "Current match" tab, add filters for my
+matches, and load more than the previous ten.
+
+**What changed.**
+- *Rank in Current match.* The rank badge now rides beside the Riot ID in
+  **every** mode (`LiveRow`, dashboard), mirroring the overlay and the client:
+  a tier is a property of the player, not of the queue. Rank data was already
+  fetched for every roster player in every mode (`/mmr/v1/players/{puuid}`,
+  once per generation, disk-cached) — only the rendering was gated on ranked
+  queues. The ranked column keeps the RR number (header "Rank · RR" → "RR");
+  non-ranked modes keep the account-level cell. No badge is duplicated and a
+  missing tier still renders the muted dash.
+- *More than ten matches.* `profile::HISTORY_LEN` 10 → 30 and
+  `RR_HISTORY_LEN` 20 → 30 so per-match RR deltas cover the loaded rows and
+  the RR graph gains points. Match details are read through the on-disk match
+  store, so a refresh only pays for matches played since the last one; the
+  first refresh after this change pays once per older match, then never again.
+- *Match filters.* New `MatchFilter` + `filterMatches` + `MatchFilters`
+  (`src/dashboard/panels.tsx`): result (all/wins/losses), mode, map and agent
+  facets, derived in memory from the loaded rows — no extra requests. Options
+  are the distinct display labels of the loaded history (map labels resolve
+  through `gamedata` exactly like the table); a chosen value stays selectable
+  even when a refresh drops it. The bar sits above the summary and applies to
+  the summary and the match list (count readout "N of M", Reset link, empty
+  state when nothing fits); the side roll-ups stay full-history aggregates.
+- *Mock.* The fake profile history grew from 8 to 14 rows across the mode
+  families so the filters and the beyond-ten list can be exercised offline
+  (`pnpm mock`); the row-set test updated to match.
+
+**Verification.** `cargo fmt --check`, `clippy -D warnings`, 207 tests and
+`pnpm build` all green; bundle 97.34 kB JS + 10.07 kB CSS gzip (+0.75 kB,
+budget 200 kB).
+
+**Files.** `src-tauri/src/profile.rs`, `src-tauri/src/mock.rs`,
+`src/dashboard/panels.tsx`, `src/dashboard/Dashboard.tsx`, `src/styles.css`,
+`WORKLOG.md`.
