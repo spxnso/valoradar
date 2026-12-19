@@ -1,6 +1,6 @@
 [package]
 name = "valoradar"
-version = "0.2.0"
+version = "0.2.1"
 description = "Read-only Valorant live match tracker"
 authors = ["Valoradar contributors"]
 license = "MIT"
