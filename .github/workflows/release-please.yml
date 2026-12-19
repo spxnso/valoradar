@@ -10,9 +10,11 @@ name: release
 #                     updater's latest.json to that same release.
 # Commits that are not conventional (no type prefix) are ignored for versioning.
 #
-# Manual recovery: Actions -> release -> Run workflow -> enter an existing tag
-# (e.g. v0.2.0) to re-build and attach assets to that release. The existing
-# release notes are read back and passed through, so they are not clobbered.
+# Manual re-build: Actions -> release -> Run workflow. With a tag input it
+# rebuilds that tag; with the field empty it rebuilds the latest release.
+# Existing release notes are read back via the API, so they are never
+# clobbered. Runs in the same workflow as release-please on purpose: tags and
+# releases created with GITHUB_TOKEN do not trigger other workflows.
 
 on:
   push:
@@ -21,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Re-build assets for an existing tag, e.g. v0.2.0'
+        description: 'Tag to re-build, e.g. v0.2.0 (empty = latest release)'
         required: false
         type: string
 
@@ -36,7 +38,6 @@ jobs:
     outputs:
       release_created: ${{ steps.rp.outputs['src-tauri--release_created'] }}
       tag_name: ${{ steps.rp.outputs['src-tauri--tag_name'] }}
-      body: ${{ steps.rp.outputs['src-tauri--body'] }}
     steps:
       - uses: googleapis/release-please-action@v4
         id: rp
@@ -46,30 +47,44 @@ jobs:
   build-windows:
     needs: release-please
     # Publish path: this run created a release (the release PR was merged).
-    # Manual path: workflow_dispatch with a tag input re-builds that tag.
-    # Runs in the same workflow on purpose: tags and releases created with
-    # GITHUB_TOKEN do not trigger other workflows.
-    if: needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    # Manual path: any workflow_dispatch re-builds (tag input or latest).
+    if: needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
-
-      - name: Read existing release notes (manual re-build)
-        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
-        id: notes
+      - name: Resolve tag and release notes
+        id: rel
         env:
-          TAG: ${{ inputs.tag }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RP_TAG: ${{ needs.release-please.outputs.tag_name }}
         uses: actions/github-script@v7
         with:
           script: |
-            const { data } = await github.rest.repos.getReleaseByTag({
+            // Priority: explicit input > tag from this run's release-please > latest release.
+            let tag = process.env.INPUT_TAG || process.env.RP_TAG;
+            if (!tag) {
+              const { data } = await github.rest.repos.listReleases({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                per_page: 1,
+              });
+              tag = data.length > 0 ? data[0].tag_name : '';
+            }
+            if (!tag) {
+              core.setFailed('No tag given and no release exists to re-build.');
+              return;
+            }
+            const { data: release } = await github.rest.repos.getReleaseByTag({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              tag: process.env.TAG,
+              tag,
             });
-            core.setOutput('body', data.body || '');
+            core.setOutput('tag', tag);
+            core.setOutput('body', release.body || '');
+            core.info(`Re-building ${tag}`);
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.rel.outputs.tag }}
 
       - name: Check signing secret
         env:
@@ -109,12 +124,12 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          tagName: ${{ steps.rel.outputs.tag }}
           # tauri-action updates the existing release; passing the same notes
           # back keeps that update idempotent instead of clobbering them, and
           # gives the release a readable name.
-          releaseName: 'Valoradar ${{ inputs.tag || needs.release-please.outputs.tag_name }}'
-          releaseBody: ${{ steps.notes.outputs.body || needs.release-please.outputs.body }}
+          releaseName: 'Valoradar ${{ steps.rel.outputs.tag }}'
+          releaseBody: ${{ steps.rel.outputs.body }}
           # Only NSIS is built; say so explicitly so a future WiX target can
           # never silently become the updater's choice.
           updaterJsonPreferNsis: true
