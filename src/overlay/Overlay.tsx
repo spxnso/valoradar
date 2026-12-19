@@ -51,7 +51,10 @@ interface ColumnSpec {
  *
  * A mode picks its columns from the Rust registry (`snapshot.gameMode.columns`)
  * and this table turns them into fixed-width cells, so competitive keeps
- * RR · K/D · WR · HS while deathmatch shows kills · K/D · HS in the same layout.
+ * RR · K/D · HS · PEAK while deathmatch shows kills · K/D · HS · PEAK in the
+ * same layout. Win rate left the overlay rows when the peak badge took its
+ * slot (the 320 px panel cannot fund a fifth stat column); it stays on the
+ * dashboard, and the spec is kept so the type stays total.
  */
 const COLUMN_SPECS: Record<StatColumn, ColumnSpec> = {
   rr: { label: "RR", width: 34, title: "Ranked rating" },
@@ -60,6 +63,7 @@ const COLUMN_SPECS: Record<StatColumn, ColumnSpec> = {
   winRate: { label: "WR", width: 36, title: "Win rate, last matches" },
   hs: { label: "HS", width: 32, title: "Headshot percentage, last matches" },
   kills: { label: "K", width: 30, title: "Kills in the loaded matches" },
+  peak: { label: "PEAK", width: 32, title: "Peak rank reached" },
   placement: { label: "#", width: 24, title: "Placement" },
 };
 
@@ -81,6 +85,9 @@ function cellValue(player: PlayerView | null, column: StatColumn): string | null
       return player.matches > 0 ? percent(player.hsPct) : null;
     case "kills":
       return player.matches > 0 ? count(player.kills) : null;
+    case "peak":
+      // A badge cell, not a numeral: rendered by PlayerRow, never here.
+      return null;
     default:
       // `placement` is registered for future payloads but no endpoint reports
       // it yet: render the dash instead of inventing a zero.
@@ -184,6 +191,32 @@ const PlayerRow = memo(function PlayerRow({ player, columns, showRank }: RowProp
         ) : null}
       </span>
       {columns.map((column) => {
+        if (column === "peak") {
+          // The peak rank is a badge, not a number: the same RankBadge as the
+          // name cell, but in its own labelled column so the two can never be
+          // read as one. A player with no reported peak gets the muted dash.
+          return (
+            <span
+              key={column}
+              className="vr-num vr-peak"
+              title={COLUMN_SPECS[column].title}
+            >
+              {player ? (
+                <RankBadge
+                  tier={player.peakTier}
+                  icon={player.peakIcon}
+                  color={player.peakColor}
+                  name={
+                    player.peakName ? `Peak: ${player.peakName}` : "Peak rank"
+                  }
+                  size={16}
+                />
+              ) : (
+                <Dash />
+              )}
+            </span>
+          );
+        }
         const value = cellValue(player, column);
         return (
           <span
@@ -312,8 +345,9 @@ function usePersistPosition() {
  * nothing here renders outside a game.
  *
  * The column set is the one the active mode declares: competitive keeps
- * RR · K/D · WR · HS, casual queues swap RR for the account level, and the
- * score modes (deathmatch, arena) show kills · K/D · HS without a rank badge.
+ * RR · K/D · HS · PEAK, casual queues swap RR for the account level, and the
+ * score modes (deathmatch, arena) show kills · K/D · HS · PEAK. The rank badge
+ * rides next to the Riot ID in every mode; the peak badge has its own column.
  */
 export function Overlay() {
   const snapshot = useSnapshot();

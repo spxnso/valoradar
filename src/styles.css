@@ -426,6 +426,14 @@ select {
   color: var(--vr-text);
 }
 
+/* Peak column: a badge cell, not a numeral — centred in its fixed slot so the
+   icon never drifts when the neighbouring values swap. */
+.vr-peak {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* Own row: the last match's RR change, inline after the name and badge. */
 .vr-delta {
   margin-left: 1px;
@@ -692,6 +700,39 @@ body {
 
 .banners:not(:empty) {
   padding: 16px var(--vr-dash-pad) 0;
+}
+
+/* Update strip: the same hairline panel language as the status banners, plus
+   one action. No animation — the progress fill jumps in whole percents. */
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--vr-gap);
+  padding: 10px 14px;
+  background: var(--vr-dash-panel-2);
+  border: var(--vr-hairline) solid var(--vr-dash-line);
+  font-size: var(--vr-text-ui-sm);
+  color: var(--vr-text);
+}
+
+.update-banner__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.update-progress {
+  height: 4px;
+  margin: 10px 0 6px;
+  background: var(--vr-dash-line);
+}
+
+.update-progress__fill {
+  height: 100%;
+  background: var(--vr-red);
+}
+
+.update-notes {
+  white-space: pre-wrap;
 }
 
 .banner {

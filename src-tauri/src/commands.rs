@@ -313,6 +313,36 @@ pub async fn set_app_active(active: bool, state: State<'_, AppState>) -> Result<
     Ok(())
 }
 
+/// Update check. Mock runs answer from [`crate::updater::mock_status`] so
+/// `--mock` stays offline; mobile builds report "managed by the store".
+#[tauri::command]
+pub async fn check_update(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::updater::UpdateStatus, String> {
+    if state.0.mode == "mock" {
+        return Ok(crate::updater::mock_status(&app));
+    }
+    crate::updater::check(&app)
+        .await
+        .map_err(|err| err.kind().to_string())
+}
+
+/// Downloads and stages the available update; progress arrives as events.
+/// No-op in mock mode and on mobile.
+#[tauri::command]
+pub async fn install_update(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if state.0.mode == "mock" {
+        return Ok(());
+    }
+    crate::updater::install(&app)
+        .await
+        .map_err(|err| err.kind().to_string())
+}
+
 /// Runs the profile refresh once and reports whether it succeeded.
 pub async fn refresh_once(shared: &Arc<Shared>) -> Result<(), Error> {
     profile::refresh(shared).await

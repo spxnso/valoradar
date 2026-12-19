@@ -13,9 +13,27 @@
  */
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { getProfile, getSnapshot, setAppActive, PROFILE_EVENT, SNAPSHOT_EVENT } from "./api";
+import {
+  checkUpdate,
+  getProfile,
+  getSnapshot,
+  installUpdate,
+  setAppActive,
+  PROFILE_EVENT,
+  SNAPSHOT_EVENT,
+  UPDATE_INSTALLED_EVENT,
+  UPDATE_PROGRESS_EVENT,
+  UPDATE_STATUS_EVENT,
+} from "./api";
 import { loadGameData } from "./gamedata";
-import type { ModeInfo, PlayerView, Profile, Snapshot } from "./types";
+import type {
+  ModeInfo,
+  PlayerView,
+  Profile,
+  Snapshot,
+  UpdateProgress,
+  UpdateStatus,
+} from "./types";
 
 type Listener = () => void;
 
@@ -25,7 +43,7 @@ export const DEFAULT_MODE: ModeInfo = {
   name: "Competitive",
   ranked: true,
   teamBased: true,
-  columns: ["rr", "kd", "winRate", "hs"],
+  columns: ["rr", "kd", "hs", "peak"],
   known: true,
 };
 
@@ -144,6 +162,9 @@ const PLAYER_KEYS: (keyof PlayerView)[] = [
   "rankIcon",
   "rankColor",
   "peakName",
+  "peakTier",
+  "peakIcon",
+  "peakColor",
   "rr",
   "rrDelta",
   "kd",
@@ -203,6 +224,47 @@ export const profileStore = createChannel<Profile>(
     a.matches === b.matches,
 );
 
+/** Update state: status from Rust, live download progress, staged flag. */
+export interface UpdateState {
+  status: UpdateStatus | null;
+  progress: UpdateProgress | null;
+  installed: boolean;
+}
+
+const EMPTY_UPDATE: UpdateState = { status: null, progress: null, installed: false };
+
+export const updateStore = createChannel<UpdateState>(
+  EMPTY_UPDATE,
+  (a, b) =>
+    a.status === b.status && a.progress === b.progress && a.installed === b.installed,
+);
+
+/** Manual check: pulls the status into the store. Null when the check failed. */
+export async function checkForUpdate(): Promise<UpdateStatus | null> {
+  try {
+    const status = await checkUpdate();
+    updateStore.set({ ...updateStore.get(), status, installed: false });
+    return status;
+  } catch {
+    return null;
+  }
+}
+
+/** Starts the download; progress and completion arrive as events. */
+export async function startUpdateInstall(): Promise<boolean> {
+  try {
+    updateStore.set({
+      ...updateStore.get(),
+      progress: { downloaded: 0, total: null },
+    });
+    await installUpdate();
+    return true;
+  } catch {
+    updateStore.set({ ...updateStore.get(), progress: null });
+    return false;
+  }
+}
+
 let started = false;
 
 /** Subscribes to Rust events and performs the single initial read. */
@@ -215,6 +277,15 @@ export async function initStores(): Promise<void> {
   });
   await listen<Profile>(PROFILE_EVENT, (event) => {
     profileStore.set(event.payload);
+  });
+  await listen<UpdateStatus>(UPDATE_STATUS_EVENT, (event) => {
+    updateStore.set({ ...updateStore.get(), status: event.payload });
+  });
+  await listen<UpdateProgress>(UPDATE_PROGRESS_EVENT, (event) => {
+    updateStore.set({ ...updateStore.get(), progress: event.payload });
+  });
+  await listen<void>(UPDATE_INSTALLED_EVENT, () => {
+    updateStore.set({ ...updateStore.get(), progress: null, installed: true });
   });
 
   // The static lookup is a one-shot read; it never blocks the first paint and
@@ -232,4 +303,8 @@ export function useSnapshot(): Snapshot {
 
 export function useProfile(): Profile {
   return useSyncExternalStore(profileStore.subscribe, profileStore.get);
+}
+
+export function useUpdate(): UpdateState {
+  return useSyncExternalStore(updateStore.subscribe, updateStore.get);
 }

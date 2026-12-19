@@ -104,6 +104,12 @@ pub struct PlayerView {
     pub rank_color: String,
     /// Highest tier reached.
     pub peak_name: String,
+    /// Peak tier index (0 = unranked or unknown).
+    pub peak_tier: i64,
+    /// Peak rank badge URL, "" when unknown.
+    pub peak_icon: String,
+    /// Peak rank accent colour.
+    pub peak_color: String,
     /// Ranked rating, `None` when the player has no rank this act.
     pub rr: Option<i64>,
     /// RR of the last game, `None` when unknown.
@@ -793,6 +799,14 @@ fn build_view(
         .filter(|tier| *tier > 0)
         .unwrap_or_default();
     let tier_asset = assets.tier(tier);
+    // Peak is a property of the player, like the current tier: same asset
+    // lookup, gated on a real tier so an unknown peak never renders a badge.
+    let peak = rank
+        .as_ref()
+        .map(|info| info.peak)
+        .filter(|peak| *peak > 0)
+        .unwrap_or_default();
+    let peak_asset = assets.tier(peak);
     // MMR no longer reports `AccountLevel`; the match payload does.
     let level = rank
         .as_ref()
@@ -827,6 +841,13 @@ fn build_view(
             .as_ref()
             .map(|info| assets.tier(info.peak).name)
             .unwrap_or_default(),
+        peak_tier: peak,
+        peak_icon: if peak > 0 {
+            peak_asset.icon
+        } else {
+            String::new()
+        },
+        peak_color: peak_asset.color,
         rr: rank
             .as_ref()
             .filter(|info| info.rr_known)
@@ -956,6 +977,8 @@ mod tests {
         assert!(view.is_self);
         assert!(!view.known);
         assert!(view.rank_name.is_empty());
+        assert_eq!(view.peak_tier, 0);
+        assert!(view.peak_icon.is_empty());
         assert_eq!(view.level, Some(5), "falls back to the roster level");
         assert_eq!(view.kd, None);
     }
@@ -1016,6 +1039,9 @@ mod tests {
         assert!(view.known);
         assert_eq!(view.rank_tier, 16);
         assert_eq!(view.rank_name, "Platinum 2");
+        assert_eq!(view.peak_tier, 18);
+        assert_eq!(view.peak_name, "Diamond 1");
+        assert!(view.peak_icon.is_empty(), "no asset table in tests");
         assert_eq!(view.level, Some(100));
         assert_eq!(view.kd, Some(1.3));
         assert_eq!(view.win_rate, Some(60.0));

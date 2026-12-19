@@ -8,7 +8,14 @@ import {
 } from "../lib/api";
 import { riotId } from "../lib/format";
 import { useGameData } from "../lib/gamedata";
-import { profileStore, useProfile, useSnapshot } from "../lib/store";
+import {
+  checkForUpdate,
+  profileStore,
+  startUpdateInstall,
+  useProfile,
+  useSnapshot,
+  useUpdate,
+} from "../lib/store";
 import type { Diagnostics, DirectoryEntry, Meta, Settings } from "../lib/types";
 import { ProfileHero, profileHero } from "./hero";
 import { MatchPage } from "./MatchPage";
@@ -32,6 +39,7 @@ import { SignInPanel } from "./SignInPanel";
 import { PlayerSearch, type SearchTarget } from "./Search";
 import { StorePage } from "./Store";
 import { DiagnosticsBar, SettingsPanel } from "./SettingsPanel";
+import { UpdateBanner, type UpdateControls } from "./updates";
 
 type Tab = "overview" | "matches" | "live" | "store" | "settings";
 
@@ -105,6 +113,42 @@ export function Dashboard() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
   const [busy, setBusy] = useState(false);
+  const update = useUpdate();
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateError, setUpdateError] = useState("");
+
+  /** Manual update check; the startup probe already populated the store. */
+  const checkUpdateNow = useCallback(() => {
+    setUpdateBusy(true);
+    setUpdateError("");
+    void checkForUpdate()
+      .then((status) => {
+        if (!status) setUpdateError("Update check failed — try again later.");
+      })
+      .finally(() => setUpdateBusy(false));
+  }, []);
+
+  /** Download + stage; progress and completion arrive as store events. */
+  const installUpdateNow = useCallback(() => {
+    setUpdateBusy(true);
+    setUpdateError("");
+    void startUpdateInstall()
+      .then((ok) => {
+        if (!ok) setUpdateError("The update could not be installed.");
+      })
+      .finally(() => setUpdateBusy(false));
+  }, []);
+
+  const updateControls: UpdateControls = useMemo(
+    () => ({
+      state: update,
+      busy: updateBusy,
+      error: updateError,
+      onCheck: checkUpdateNow,
+      onInstall: installUpdateNow,
+    }),
+    [update, updateBusy, updateError, checkUpdateNow, installUpdateNow],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -368,6 +412,7 @@ export function Dashboard() {
           />
         ) : null}
         <SignInPanel meta={meta} onMeta={setMeta} />
+        <UpdateBanner controls={updateControls} />
         {profile.error ? (
           <StatusBanner
             tone="warn"
@@ -511,6 +556,7 @@ export function Dashboard() {
             busy={busy}
             diagnostics={diagnostics}
             onMeta={setMeta}
+            updates={updateControls}
           />
         ) : null}
       </main>

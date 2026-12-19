@@ -11,6 +11,7 @@ import type {
   Settings,
   Snapshot,
   StoreView,
+  UpdateStatus,
 } from "./types";
 
 export const getSnapshot = () => invoke<Snapshot>("get_snapshot");
@@ -84,3 +85,15 @@ export const PROFILE_EVENT = "valoradar://profile";
  * `false` the moment it is released. The window is hidden after the fade.
  */
 export const OVERLAY_VISIBILITY_EVENT = "valoradar://overlay-visibility";
+
+/** Update check (desktop). Mock answers offline; mobile reports store-managed. */
+export const checkUpdate = () => invoke<UpdateStatus>("check_update");
+/** Downloads and stages the update; progress arrives as events. */
+export const installUpdate = () => invoke<void>("install_update");
+
+/** Once per launch: the full update status, available or not. */
+export const UPDATE_STATUS_EVENT = "valoradar://update-status";
+/** Download progress while an update installs. */
+export const UPDATE_PROGRESS_EVENT = "valoradar://update-progress";
+/** The new build is staged; a restart applies it (passive mode). */
+export const UPDATE_INSTALLED_EVENT = "valoradar://update-installed";

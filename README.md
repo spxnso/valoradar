@@ -32,9 +32,11 @@ to be near zero.
   game's own scoreboard. The key only works while VALORANT owns the foreground
   (Win32 `GetForegroundWindow`, title + window class), and the panel disappears the
   instant the game loses focus — alt-tabbing never leaves it floating over the
-  desktop. Agent portrait, Riot ID, rank badge + RR, account level,
-  K/D over the last five games and win rate, allies above and enemies below. An
-  incognito opponent has no Riot ID, so the agent they locked is shown instead.
+  desktop. Agent portrait, Riot ID with the rank badge beside it, then the
+  mode's fixed columns: ranked queues show RR · K/D · HS · PEAK (the peak rank
+  badge), casual queues swap RR for the account level, score modes lead with
+  kills. Allies above, enemies below. An incognito opponent has no Riot ID, so
+  the agent they locked is shown instead.
 * Dashboard with your own profile: a player-card hero, current and peak rank
   badges, RR, season wins, K/D, headshot rate, an RR graph, most played agents,
   maps and weapons, recent form and match history.
@@ -55,6 +57,11 @@ to be near zero.
   storefront is cached until Riot's own rotation timer runs out, so reopening the
   page inside a rotation costs zero requests; with the client closed the page says
   so instead of showing an empty shell.
+* **Signed auto-updates** (Windows): one manifest check per launch; when a newer
+  signed build exists, a banner offers to download and stage it — passive
+  install, applied on the next restart, never mid-game. Settings → Updates has
+  the manual check, release notes and download progress. Android builds update
+  through their store.
 * Region selection (EU / NA / AP / KR / BR / LATAM / PBE), overlay on/off,
   scoreboard key, click-through on/off, screen corner, poll intervals.
 * Persistent per-PUUID cache: meeting the same player again costs zero requests.
@@ -243,6 +250,7 @@ destroyed when the phase changes back.
 | `settings` | persisted user settings |
 | `shared` | snapshot/profile state, overlay visibility, diagnostics |
 | `mock` | deterministic fake data for `--mock` |
+| `updater` | signed in-app updates from GitHub Releases (desktop; store-managed stubs on mobile) |
 | `commands` | the small IPC surface exposed to React |
 
 ### Why `wire` writes the request bytes
@@ -291,9 +299,12 @@ Design rules (enforced in review, see `AGENTS.md`):
   match, so a finished game can never leave a stale scoreboard on screen.
 * **Two HTTP clients for the whole process**, keep-alive reuse, TLS verification
   disabled only for `127.0.0.1`.
+* **Updates:** one manifest probe per launch on desktop, never a timer; the
+  download only runs when the player clicks Install, and passive mode applies it
+  on the next restart.
 
 Budget: JS+CSS bundle under 200 KB gzipped, release binary + resources well under
-15 MB. Actual values: **93.2 KB JS + 9.3 KB CSS gzipped** (React + app code, and
+15 MB. Actual values: **95.4 KB JS + 9.5 KB CSS gzipped** (React + app code, and
 six self-hosted Barlow / Barlow Condensed woff2 subsets — no webfont CDN), a
 **5.1 MB** `valoradar.exe` and a **2.17 MB** NSIS installer, plus the numbers in
 the table below.
@@ -511,23 +522,36 @@ reads them.
 
 ## Releasing
 
-The app version lives in `src-tauri/tauri.conf.json` — Tauri's schema recommends
-managing versioning in the config, with `Cargo.toml` as fallback. The bump script
-keeps all three version fields in sync:
+Versions, the changelog and releases are managed by
+[release-please](https://github.com/googleapis/release-please) over
+[Conventional Commits](https://www.conventionalcommits.org/):
 
-```bash
-node scripts/bump-version.mjs 0.2.0    # tauri.conf.json + Cargo.toml + Cargo.lock
-git add -A && git commit -m "Bump version to 0.2.0"
-git tag v0.2.0 && git push origin main v0.2.0
-```
+1. Land changes on `main` as conventional commits (`feat: …`, `fix: …`).
+   `feat` bumps the minor version, `fix` the patch, a `BREAKING CHANGE:` footer
+   the major. Non-conventional commits are ignored for versioning.
+2. CI (`.github/workflows/release-please.yml`) opens a **release PR** that bumps
+   `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`
+   and writes the entry into `CHANGELOG.md`. Review and merge it.
+3. The merge makes release-please tag `v<version>` and publish the GitHub
+   release with the changelog notes; a build job in the same workflow then
+   attaches `Valoradar_<version>_x64-setup.exe`, its `.sig` and the updater's
+   `latest.json` to that release. (The build runs in the same workflow on
+   purpose: events from `GITHUB_TOKEN` do not trigger other workflows.)
 
-Pushing a `v*` tag triggers `.github/workflows/release.yml`: a `windows-latest`
-runner installs Node, pnpm and Rust, **verifies the tag matches the config
-version** (a mismatch fails the build instead of publishing a mismatched
-installer), builds through the official `tauri-action`, and publishes the NSIS
-installer (`Valoradar_<version>_x64-setup.exe`) to a GitHub Release named after
-the tag. The Actions tab's *Run workflow* button (`workflow_dispatch`) releases
-the current config version without pushing a tag first.
+The updater manifest points at `releases/latest/download/latest.json`, so every
+new release is immediately offered to running apps. Two prerequisites live
+outside the repo:
+
+- **Signing secret.** The build signs the updater artifacts, so the repo needs a
+  `TAURI_SIGNING_PRIVATE_KEY` secret — the content of `~/.tauri/valoradar.key`
+  (generated with `pnpm tauri signer generate`; the matching public key is
+  already in `tauri.conf.json`). Without it the build job fails. An optional
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secret covers password-protected keys.
+- **Bootstrap.** Apps installed before the updater existed (0.1.0) must be
+  replaced manually once; auto-update works from the first signed release on.
+  The repo must stay public so the manifest fetch needs no auth.
+
+The workflow also runs on demand (Actions → *release* → *Run workflow*).
 
 ## Development
 
@@ -536,12 +560,15 @@ cd src-tauri
 cargo check --all-targets
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
-cargo test                       # 118 unit tests: parsers, cache TTL, auth, lockfile, wire, settings
+cargo test                       # 200 unit tests: parsers, cache TTL, auth, lockfile, wire, settings
 cargo test -- --ignored live_    # 3 opt-in checks against a running, signed-in client
 ```
 
 
 Frontend checks: `pnpm build` (runs `tsc --noEmit`), `pnpm dev`.
+
+Commits follow Conventional Commits — CI (release-please) derives the next
+version and `CHANGELOG.md` from them; see "Releasing" above.
 
 Icons are generated, not hand-drawn: `node scripts/gen-icons.mjs`.
 

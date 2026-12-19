@@ -1,0 +1,83 @@
+name: release
+
+# Versioning, changelog and releases are driven by release-please over
+# Conventional Commits (see release-please-config.json):
+#   push to main  -> release-please opens/updates the release PR (version bump
+#                     in Cargo.toml, Cargo.lock, tauri.conf.json + CHANGELOG.md)
+#   merge that PR -> release-please tags v<version> and publishes the GitHub
+#                     release with the changelog notes; the build job below
+#                     attaches the signed Windows installer, its .sig and the
+#                     updater's latest.json to that same release.
+# Commits that are not conventional (no type prefix) are ignored for versioning.
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.rp.outputs['src-tauri--release_created'] }}
+      tag_name: ${{ steps.rp.outputs['src-tauri--tag_name'] }}
+      body: ${{ steps.rp.outputs['src-tauri--body'] }}
+    steps:
+      - uses: googleapis/release-please-action@v4
+        id: rp
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  build-windows:
+    needs: release-please
+    # Only when this run actually published a release (i.e. the release PR was
+    # merged). Runs in the same workflow on purpose: tags and releases created
+    # with GITHUB_TOKEN do not trigger other workflows.
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build, sign and attach the installer
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the updater artifacts (.sig) and lets the action generate
+          # latest.json. The private key lives only in the repo secrets; it
+          # never appears in the repo or the logs. The password secret is
+          # optional (empty when the key was generated without one).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ needs.release-please.outputs.tag_name }}
+          # tauri-action updates the existing release release-please just
+          # created; passing the same notes back keeps that update idempotent
+          # instead of clobbering them, and gives the release a readable name.
+          releaseName: 'Valoradar ${{ needs.release-please.outputs.tag_name }}'
+          releaseBody: ${{ needs.release-please.outputs.body }}
+          # Only NSIS is built; say so explicitly so a future WiX target can
+          # never silently become the updater's choice.
+          updaterJsonPreferNsis: true

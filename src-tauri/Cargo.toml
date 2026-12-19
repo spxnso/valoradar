@@ -41,11 +41,18 @@ getrandom = "0.3"
 tauri-plugin-opener = "2"
 # Delivers the RSO redirect deep link back into Rust.
 tauri-plugin-deep-link = "2"
+# URL type for the updater manifest (already in the tree through reqwest).
+url = "2"
 
 # Passive scoreboard-key hook (see `hotkey`): rdev has no Android backend, so
 # both the crate and the hook exist only off Android.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rdev = "0.5.3"
+
+# In-app updates (see `updater`): the plugin has no Android/iOS backend, so
+# the crate and every call site exist only on desktop targets.
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-updater = "2"
 
 # Foreground-window gate (see `focus`): three Win32 getters and one event hook,
 # already in the tree through Tauri's windowing backend.

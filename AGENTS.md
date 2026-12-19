@@ -19,7 +19,10 @@ Instructions for anyone (human or agent) changing this repository.
    `expect_used` are denied by Cargo lints. Tests are exempt via
    `#![cfg_attr(test, allow(...))]`.
 4. **All endpoints live in `src-tauri/src/endpoints.rs`.** A host name, port or
-   API path anywhere else is a bug.
+   API path anywhere else is a bug. The updater's `plugins.updater.pubkey` in
+   `tauri.conf.json` is a signature verification key, not an endpoint; the
+   manifest URL itself stays here (`UPDATE_MANIFEST`) and is injected at
+   runtime.
 5. **Errors are typed.** Use `crate::error::{Error, Result}` (thiserror). A
    failed request or parse must degrade to `unknown` in the UI, never panic and
    never take the app down.
@@ -65,8 +68,12 @@ VALORADAR_MOCK=1 pnpm tauri dev
 pnpm tauri build           # release bundle (NSIS) in src-tauri/target/release
 pnpm tauri android init    # once: generates src-tauri/gen/android (wipes manual edits!)
 pnpm tauri android build --apk -t aarch64   # APK, one ABI; needs ANDROID_HOME + NDK_HOME
-node scripts/bump-version.mjs <semver>      # sync tauri.conf.json + Cargo.toml + Cargo.lock
-git tag v<semver> && git push origin v<semver>   # CI (.github/workflows/release.yml) builds the NSIS .exe into a GitHub Release
+# Releases are versioned by release-please over Conventional Commits (see
+# release-please-config.json): push conventional commits to main, merge the
+# release PR CI opens, and the same workflow tags v<version>, publishes the
+# release and attaches the signed NSIS installer + latest.json.
+# Local release builds need the signing key (createUpdaterArtifacts is on):
+TAURI_SIGNING_PRIVATE_KEY=~/.tauri/valoradar.key pnpm tauri build
 ```
 
 `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and
@@ -87,6 +94,7 @@ competitive game.
 | Hidden windows | no React work (`document.hidden` defers notifications) |
 | Roster re-renders | memoised rows; unchanged players keep object identity |
 | Store | three requests per rotation, cached on disk until Riot's own timer expires |
+| Updates | one manifest probe per launch (desktop), never a timer |
 | Android (RSO) | polls only while the app is foregrounded (`Shared::active`); no overlay webview exists; OAuth refresh grant instead of lockfile reads |
 | Bundle | under 200 KB gzipped JS+CSS |
 | Release binary + resources | well under 15 MB |
@@ -185,8 +193,8 @@ alternative.
 
 * Rust modules are single-purpose: `lockfile`, `auth`, `state`, `roster`,
   `stats`, `cache`, `assets`, `gamedata`, `modes`, `players`, `profile`,
-  `settings`, `shared`, `hotkey`, `mock`, `commands`, `endpoints`, `http`,
-  `wire`, `error`, `util`, `rso`, `overlay_window`.
+  `settings`, `shared`, `hotkey`, `mock`, `updater`, `commands`, `endpoints`,
+  `http`, `wire`, `error`, `util`, `rso`, `overlay_window`.
 * Agent, map and tier ids resolve **only** through `gamedata`; a queue id
   resolves **only** through `modes`. Never add a second lookup table, never
   render `unknown`/`0` while a mapping or a value is missing: the UI contract is
@@ -199,6 +207,11 @@ alternative.
   must not subscribe to the store themselves (only route roots subscribe).
 * TypeScript strict mode is on; `tsc --noEmit` runs as part of `pnpm build`.
 * Keep comments about *why*, not *what*.
+* **Commits are Conventional Commits** (`feat:`, `fix:`, `perf:`, `refactor:`,
+  `docs:`, `ci:`, `test:`, `chore:`, optional scope in parentheses).
+  release-please derives the next version and `CHANGELOG.md` from them:
+  `feat` bumps minor, `fix` patch, a `BREAKING CHANGE:` footer major. Never
+  hand-edit version fields or `CHANGELOG.md` — the release PR does it.
 
 ## Repository map
 
@@ -215,6 +228,8 @@ src-tauri/src/focus.rs     the only module allowed to use `unsafe`: Win32
                            alt-tab
 src-tauri/src/store.rs     storefront parsing, entitlement/ownership and the
                            rotation-aware on-disk cache
+src-tauri/src/updater.rs   signed in-app updates (desktop; store-managed stubs
+                           on Android)
 src-tauri/src/rso.rs     Riot Sign-On auth source (Android; opt-in on desktop)
 src-tauri/src/overlay_window.rs
                        overlay webview management (desktop; inert stubs on Android)

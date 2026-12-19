@@ -15,6 +15,7 @@ export type StatColumn =
   | "winRate"
   | "hs"
   | "kills"
+  | "peak"
   | "placement";
 
 /** Resolved game mode: label, ranking and which columns apply. */
@@ -43,6 +44,9 @@ export interface PlayerView {
   rankIcon: string;
   rankColor: string;
   peakName: string;
+  peakTier: number;
+  peakIcon: string;
+  peakColor: string;
   rr: number | null;
   rrDelta: number | null;
   kd: number | null;
@@ -342,6 +346,25 @@ export interface Meta {
   authMethod: string;
   /** True when an RSO client config is stored (sign-in is possible). */
   rsoConfigured: boolean;
+}
+
+/* ---------------------------------------------------------------- updates */
+
+/** Update state as Rust reports it; the frontend never sees a URL. */
+export interface UpdateStatus {
+  /** False on mobile: those builds update through the distributing store. */
+  supported: boolean;
+  available: boolean;
+  currentVersion: string;
+  version: string | null;
+  notes: string | null;
+  date: string | null;
+}
+
+/** Download progress while an update installs. */
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
 }
 
 /* ----------------------------------------------------------------- store */

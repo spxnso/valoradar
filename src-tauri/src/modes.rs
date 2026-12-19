@@ -7,7 +7,7 @@
 //! * `isRanked` — whether an RR ladder applies.
 //!
 //! The registry is data-driven on purpose: a new queue id must never break the
-//! overlay, it only falls back to the generic column set (K/D · WR · HS) and is
+//! overlay, it only falls back to the generic column set (K/D · HS · PEAK) and is
 //! reported once through [`ModeInfo::known`] so the engine can log it.
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::util::json_bool;
 
-/// One numeric column after the player name.
+/// One stat column after the player name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StatColumn {
@@ -25,10 +25,13 @@ pub enum StatColumn {
     Level,
     /// Kills per death over the recent games.
     Kd,
-    /// Win rate over the recent games.
+    /// Win rate over the recent games. No overlay column set declares it since
+    /// the peak badge took its slot; the dashboard still renders it.
     WinRate,
     /// Headshot share.
     Hs,
+    /// Peak rank: the highest tier reached, rendered as a badge with icon.
+    Peak,
     /// Raw kills: the score a deathmatch-style mode actually ranks on.
     Kills,
     /// Placement in a battle-royale style payload, when the mode reports one.
@@ -75,22 +78,30 @@ impl ModeInfo {
 }
 
 /// The column sets, in one place so a mode cannot drift from its declaration.
+/// Ranked rows: RR · K/D · HS · PEAK. Win rate yielded its slot to the peak
+/// badge (the dashboard still shows it): the panel is fixed at 320 px, so a
+/// fifth stat column would truncate every Riot ID.
 const RANKED: &[StatColumn] = &[
     StatColumn::Rr,
     StatColumn::Kd,
-    StatColumn::WinRate,
     StatColumn::Hs,
+    StatColumn::Peak,
 ];
 const CASUAL: &[StatColumn] = &[
     StatColumn::Level,
     StatColumn::Kd,
-    StatColumn::WinRate,
     StatColumn::Hs,
+    StatColumn::Peak,
 ];
-const SCORE_ONLY: &[StatColumn] = &[StatColumn::Kills, StatColumn::Kd, StatColumn::Hs];
-/// The documented fallback for a queue nobody registered: only the three stats
-/// every payload carries. No level, because a brand-new mode may not report one.
-const GENERIC: &[StatColumn] = &[StatColumn::Kd, StatColumn::WinRate, StatColumn::Hs];
+const SCORE_ONLY: &[StatColumn] = &[
+    StatColumn::Kills,
+    StatColumn::Kd,
+    StatColumn::Hs,
+    StatColumn::Peak,
+];
+/// The documented fallback for a queue nobody registered: only the stats every
+/// payload carries. No level, because a brand-new mode may not report one.
+const GENERIC: &[StatColumn] = &[StatColumn::Kd, StatColumn::Hs, StatColumn::Peak];
 
 /// One registered mode.
 #[derive(Debug, Clone, Copy)]
@@ -471,8 +482,8 @@ mod tests {
             vec![
                 StatColumn::Rr,
                 StatColumn::Kd,
-                StatColumn::WinRate,
-                StatColumn::Hs
+                StatColumn::Hs,
+                StatColumn::Peak
             ]
         );
         assert!(!info.scores_kills());
@@ -486,6 +497,7 @@ mod tests {
             assert!(!info.columns.contains(&StatColumn::Rr));
             assert!(info.columns.contains(&StatColumn::Level));
             assert!(info.columns.contains(&StatColumn::Hs));
+            assert!(info.columns.contains(&StatColumn::Peak));
             assert!(info.known);
         }
     }
@@ -496,7 +508,12 @@ mod tests {
         assert!(!info.ranked && !info.team_based);
         assert_eq!(
             info.columns,
-            vec![StatColumn::Kills, StatColumn::Kd, StatColumn::Hs]
+            vec![
+                StatColumn::Kills,
+                StatColumn::Kd,
+                StatColumn::Hs,
+                StatColumn::Peak
+            ]
         );
         assert!(info.scores_kills());
         assert!(info.known);
@@ -510,7 +527,12 @@ mod tests {
             assert!(info.team_based);
             assert!(matches!(
                 info.columns.as_slice(),
-                [StatColumn::Kills, StatColumn::Kd, StatColumn::Hs]
+                [
+                    StatColumn::Kills,
+                    StatColumn::Kd,
+                    StatColumn::Hs,
+                    StatColumn::Peak
+                ]
             ));
         }
     }
@@ -535,8 +557,8 @@ mod tests {
         );
         assert_eq!(info.name, "Future Mode 9000");
         assert!(info.columns.contains(&StatColumn::Kd));
-        assert!(info.columns.contains(&StatColumn::WinRate));
         assert!(info.columns.contains(&StatColumn::Hs));
+        assert!(info.columns.contains(&StatColumn::Peak));
         assert!(!info.columns.contains(&StatColumn::Rr));
         assert_eq!(
             info.columns,

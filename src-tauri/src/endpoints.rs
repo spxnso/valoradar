@@ -133,6 +133,12 @@ pub const ASSETS_BASE: &str = "https://valorant-api.com";
 /// in settings. See [`henrik`] for the rate-limit contract.
 pub const HENRIK_BASE: &str = "https://api.henrikdev.xyz";
 
+/// Static update manifest on GitHub Releases. Fetched by the updater plugin
+/// from Rust only — the frontend never sees the URL. tauri-action regenerates
+/// `latest.json` (version, notes, platform URL + signature) on every tag.
+pub const UPDATE_MANIFEST: &str =
+    "https://github.com/spxnso/valoradar/releases/latest/download/latest.json";
+
 /// Paths of the community stats API. Kept apart from [`path`] because they are
 /// not Riot endpoints and must never be mixed with them.
 pub mod henrik_path {

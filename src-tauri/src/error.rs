@@ -74,6 +74,8 @@ pub enum Error {
     Shape(&'static str),
     #[error("static assets unavailable: {0}")]
     Assets(String),
+    #[error("update failed: {0}")]
+    Update(String),
     #[error("http request for {path} timed out")]
     Timeout { path: String },
 }
@@ -128,6 +130,7 @@ impl Error {
             Self::NotConfigured(_) => "not-configured",
             Self::Shape(_) => "shape",
             Self::Assets(_) => "assets",
+            Self::Update(_) => "update",
             Self::Timeout { .. } => "timeout",
         }
     }

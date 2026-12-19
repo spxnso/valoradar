@@ -1054,3 +1054,96 @@ will warn on first run).
 
 **Files.** `.github/workflows/release.yml` (new), `scripts/bump-version.mjs`
 (new), `README.md`, `AGENTS.md`, `WORKLOG.md`.
+
+---
+
+## 2026-12-18 · Chunk 12 — Auto-updates, overlay PEAK column, release-please versioning
+
+**Goal.** (1) Signed in-app updates for Windows, tied into the release CI.
+(2) The overlay shows rank next to the Riot ID, K/D, HS% and PEAK with icon.
+(3) Run the mock app. (4) Added mid-task by the user: a changelog system via
+release-please, Conventional Commits from now on, a real versioning system.
+
+**Overlay columns (user decision).** The panel is fixed at 320 px and ranked
+rows already carried RR · K/D · WR · HS (name cell ≈ 104 px after gaps), so a
+fifth stat column would truncate every Riot ID. The user picked
+**RR · K/D · HS · PEAK**: win rate left the overlay rows (it stays on the
+dashboard) and every mode's column set gained the peak badge — `RANKED =
+[Rr, Kd, Hs, Peak]`, `CASUAL = [Level, Kd, Hs, Peak]`, `SCORE_ONLY = [Kills,
+Kd, Hs, Peak]`, `GENERIC = [Kd, Hs, Peak]`. `PlayerView` gained `peak_tier` /
+`peak_icon` / `peak_color` (built in `shared::build_view` from the same tier
+asset lookup as the current rank, gated on a real tier); the overlay renders
+the peak as a 16 px `RankBadge` in its own labelled 32 px column
+(`StatColumn::Peak`) so it can never be confused with the current-rank badge
+beside the name. `PLAYER_KEYS` and `DEFAULT_MODE` in `store.ts` updated.
+
+**Auto-update design.** `tauri-plugin-updater`, desktop target only (no mobile
+backend; Android stubs report `supported: false` and the UI says updates come
+from the store). The manifest URL lives in `endpoints::UPDATE_MANIFEST` and is
+injected at runtime via `app.updater_builder().endpoints(...)` — rule 4 holds.
+The public key lives in `tauri.conf.json` (`plugins.updater.pubkey`) because
+the plugin requires it there; `windows.installMode: "passive"` stages updates
+for the next restart, never mid-game. `bundle.createUpdaterArtifacts: true`
+(v2 artifacts: the NSIS setup.exe itself is re-used + a `.sig`). New module
+`updater.rs` with `check` / `install` / `check_on_startup`, commands
+`check_update` / `install_update` (mock mode answers offline via
+`mock_status`), events `valoradar://update-status` (once per launch, available
+or not), `valoradar://update-progress`, `valoradar://update-installed`. One
+manifest probe per launch, never a timer; failures only reach the log. Frontend
+stays dumb: an `updateStore` slice, an `UpdateBanner` in the banner stack and
+an Updates card in Settings, driven from the dashboard root through
+`UpdateControls` props. No JS updater bindings added. Signing keypair
+generated with `pnpm tauri signer generate -w ~/.tauri/valoradar.key -p ""
+--ci`; the private key never entered the repo or this log.
+
+**Release-please versioning (user request).** `release-please-config.json`:
+single package at `src-tauri`, release-type `rust` (bumps Cargo.toml **and**
+Cargo.lock natively — verified in the strategy source), `include-component-in-tag:
+false` so tags stay `v<semver>`, `changelog-path: "/CHANGELOG.md"` (leading
+slash = repo root per release-please's `addPath` contract; `../` is rejected),
+extra-files updates `tauri.conf.json` `$.version` via GenericJson (paths are
+package-relative), changelog sections hide chore/docs/ci/test/refactor.
+`.release-please-manifest.json` anchors 0.1.0; `CHANGELOG.md` seeded with the
+0.1.0 entry. `.github/workflows/release-please.yml` **replaces** `release.yml`:
+on push to main release-please opens/updates the release PR; on merge it tags
+and publishes the release, and a build job in the SAME workflow (GITHUB_TOKEN
+events do not cascade) attaches the installer + .sig + latest.json, passing
+release-please's own `body` output back so tauri-action's existing-release
+PATCH (verified in its create-release.ts) stays idempotent instead of
+clobbering the notes. `scripts/bump-version.mjs` and the old tag-triggered
+`release.yml` deleted — one versioning system, not two. Commits are
+Conventional Commits from now on (AGENTS.md + README).
+
+**Mock-run bugs found and fixed (why running the app matters).** 1. WebView2
+`0x8007139F`: the installed 0.1.0 app was running and holds the same WebView2
+data folder — closed with the user's approval, mock started. 2. `failed to
+initialize plugin updater: invalid type: null, expected struct Config`: the
+plugin requires a `plugins.updater` object in tauri.conf.json and `pubkey` is
+a required field (confirmed in the crate's config.rs) — fixed by moving the
+pubkey + installMode into the config and dropping the redundant const from
+`updater.rs`.
+
+**Verification (2026-12-18).** `cargo fmt --check`, `cargo clippy --all-targets
+-- -D warnings`, `cargo test` (200 passed), `pnpm build` (95.40 kB JS + 9.53 kB
+CSS gzipped) and `cargo check --target aarch64-linux-android` all green. Mock
+app run and captured over the WebView2 debug port (shots/, gitignored): the
+overlay renders LVL · K/D · HS · PEAK with per-player peak badges and rank
+badges beside the names (casual queue; ranked swaps LVL for RR), missing data
+stays a muted dash; Settings shows the new Updates card. The overlay capture
+forced the fade-in class through a one-off devtools evaluate — screenshot-only,
+no code change; the hold-to-look gate is untouched.
+
+**Bootstrap caveats.** The published 0.1.0 has no updater code and no
+`latest.json`: the first updater-capable release must be installed manually
+once. The build job needs the `TAURI_SIGNING_PRIVATE_KEY` repo secret (content
+of `~/.tauri/valoradar.key`) before the first release PR is merged. The repo
+must stay public for the unauthenticated manifest fetch.
+
+**Files.** `src-tauri/src/updater.rs` (new), `src-tauri/src/{lib,commands,endpoints,error,modes,shared}.rs`,
+`src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`,
+`src/lib/{types,api,store}.ts`, `src/overlay/Overlay.tsx`,
+`src/dashboard/{Dashboard,SettingsPanel,updates}.tsx` (updates.tsx new),
+`src/styles.css`, `release-please-config.json` (new),
+`.release-please-manifest.json` (new), `CHANGELOG.md` (new),
+`.github/workflows/release-please.yml` (new, replaces release.yml),
+`scripts/bump-version.mjs` (deleted), `README.md`, `AGENTS.md`, `WORKLOG.md`.

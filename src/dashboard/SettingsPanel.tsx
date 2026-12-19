@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useState } from "react";
 import { setApiKey, setRsoConfig } from "../lib/api";
 import { hotkeyLabel, hotkeyName } from "../lib/hotkey";
 import type { Diagnostics, Meta, Settings } from "../lib/types";
+import { UpdateSection, type UpdateControls } from "./updates";
 
 /** Mirrors `overlay_ui::DEFAULT_TOP` / `DEFAULT_RIGHT` in Rust. */
 const DEFAULT_TOP = 348;
@@ -16,6 +17,8 @@ interface SettingsPanelProps {
   diagnostics: Diagnostics | null;
   /** Receives the fresh meta after a key change, so search re-reads it. */
   onMeta: (meta: Meta) => void;
+  /** Update state and actions, owned by the dashboard root. */
+  updates: UpdateControls;
 }
 
 /** Turns the command's failure code into something a player can act on. */
@@ -49,6 +52,7 @@ export const SettingsPanel = memo(function SettingsPanel({
   busy,
   diagnostics,
   onMeta,
+  updates,
 }: SettingsPanelProps) {
   const [capturing, setCapturing] = useState(false);
   const [keyInput, setKeyInput] = useState("");
@@ -182,6 +186,8 @@ export const SettingsPanel = memo(function SettingsPanel({
             </span>
           </div>
         </section>
+
+        <UpdateSection controls={updates} version={meta?.version ?? ""} />
 
         <section className="card settings__section">
           <h2 className="card-title">Performance</h2>

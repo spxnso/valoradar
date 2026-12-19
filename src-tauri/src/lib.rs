@@ -16,6 +16,7 @@
 //! * [`rso`] - Riot Sign-On auth source (Android; opt-in on desktop).
 //! * [`overlay_window`] - the overlay webview, desktop only (stubbed on Android).
 //! * [`mock`] - deterministic fake data for `--mock`.
+//! * [`updater`] - signed in-app updates from GitHub Releases (desktop only).
 //!
 //! # Safety
 //! Passive HTTP only: no process memory access, no injection, no input
@@ -53,6 +54,7 @@ pub mod shared;
 pub mod state;
 pub mod stats;
 pub mod store;
+pub mod updater;
 pub mod util;
 pub mod wire;
 
@@ -93,6 +95,8 @@ pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
             commands::rso_login,
             commands::rso_logout,
             commands::set_app_active,
+            commands::check_update,
+            commands::install_update,
         ])
         .setup(move |app| {
             let data_dir = app.path().app_data_dir()?;
@@ -119,6 +123,16 @@ pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
             // player holds their scoreboard key, and never consumes it.
             hotkey::start(Arc::clone(&shared));
             focus::start(Arc::clone(&shared));
+
+            // In-app updates: the plugin exists only on desktop. One manifest
+            // probe per launch (never a timer); mobile reports "store-managed"
+            // so the settings card can say so. Mock runs stay offline.
+            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+            app.handle()
+                .plugin(tauri_plugin_updater::Builder::new().build())?;
+            if !mock {
+                tauri::async_runtime::spawn(crate::updater::check_on_startup(app.handle().clone()));
+            }
 
             tauri::async_runtime::spawn(load_assets(Arc::clone(&shared)));
             if mock {
