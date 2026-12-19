@@ -288,12 +288,13 @@ pub mod path {
     pub const BUNDLES: &str = "/v1/bundles";
 
     /// Daily storefront: four offers, featured bundle and the Night Market.
+    ///
+    /// Riot removed the v2 `GET` (it answers 404 since late 2026). The v3
+    /// endpoint is a `POST` with an empty JSON body and carries the offer
+    /// costs inline, so the separate price list endpoint is gone as well.
     pub fn storefront(puuid: &str) -> String {
-        format!("/store/v2/storefront/{puuid}")
+        format!("/store/v3/storefront/{puuid}")
     }
-
-    /// VP price list for every offer id.
-    pub const PRICES: &str = "/store/v1/prices";
 
     /// Items the account already owns.
     pub fn entitlements(puuid: &str) -> String {

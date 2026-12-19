@@ -1165,3 +1165,66 @@ pre-flight step fails with a readable `::error::` annotation when the secret
 is empty, and `workflow_dispatch` accepts a tag input to re-build an existing
 release (notes read back via API so they are not clobbered) — the recovery
 path for v0.2.0 without deleting the tag.
+
+---
+
+## 2026-12-19 · Chunk 13 — Store broken: Riot removed the v2 storefront and prices endpoints
+
+**Report.** The Store tab on the production app (0.2.0) showed "Store
+unavailable". Investigation, non-invasive first: the game client was running,
+the lockfile candidates exist, `players.json` showed fresh MMR/match data
+(pd works), no `store.json` cache had ever been written (every fetch failed
+before the cache write), and `git diff 8c01e16..HEAD` proved **no code on the
+store's request path changed in this session** (store.rs, http.rs, wire.rs,
+auth.rs byte-identical to 0.1.0; endpoints.rs only gained UPDATE_MANIFEST).
+
+**Root cause (live probe).** A new read-only diagnostic,
+`src-tauri/examples/storeprobe.rs`, replays the app's own request path with
+the crate's modules and prints status codes/shapes only — never tokens.
+Against the live API: `GET /store/v2/storefront/{puuid}` → **404**,
+`GET /store/v1/prices` → **404**, `POST /store/v3/storefront/{puuid}` with an
+empty JSON body → **200**, entitlements → 200, MMR control → 200. Corroborated
+by an actively maintained community project (exoflex6/Storefront, pushed
+2026-11) that migrated to the same v3 POST. Riot deprecated the v2 storefront
+GET and the prices list; v3 carries offer costs inline.
+
+**Fix.**
+- `endpoints::path::storefront` → `/store/v3/storefront/{puuid}`; the dead
+  `PRICES` const removed.
+- `store::load` fetches the storefront with `pd_post` and an empty JSON body
+  (through `wire`, exact-case headers preserved); the prices request is
+  dropped — two requests per rotation now (storefront POST + entitlements
+  GET). Budget tables in README/AGENTS updated.
+- `parse_entitlements` reads the v3 grouped shape
+  (`EntitlementsByTypes[].Entitlements[].ItemID`) plus the legacy flat array —
+  without this, ownership marks would all render false.
+- `parse_bundle` prefers the v3 authoritative totals
+  (`TotalDiscountedCost`/`TotalBaseCost`/`TotalDiscountPercent`), falls back
+  to summing per-item prices, and accepts `FeaturedBundle.Bundles[]` when the
+  singular `Bundle` is absent.
+- `parse_daily` / `parse_night_market` needed no changes — the live v3 shape
+  keeps `SkinsPanelLayout.SingleItemStoreOffers[].{OfferID,Cost}` and
+  `BonusStoreOffers[].{Offer,DiscountCosts,DiscountPercent}` (verified live;
+  the Night Market was open with 6 offers during testing).
+- `resolve` drops the price-list fallback; a missing inline cost renders the
+  muted dash per the UI contract.
+- Tests: 205 passing (+5), including v3-shaped fixtures for daily offers,
+  night market, grouped entitlements, bundle totals and the `Bundles[]`
+  fallback, plus malformed-input cases. The probe stays in the repo as a
+  diagnostic (`cargo run --example storeprobe`, documented in AGENTS.md).
+- Also fixed a pre-existing README corruption (a literal BEL byte where
+  `\app` should be in the store.json path).
+
+**Verification.** `cargo fmt --check`, `clippy -D warnings`, 205 tests,
+`pnpm build` all green; the probe re-run confirms the exact call `load()` now
+makes returns 200 with 4 daily offers, the featured bundle (8 items) and the
+Night Market. Released as 0.2.1 through the release-please flow; installed
+0.2.0 apps receive it through the new auto-updater.
+
+**Not done.** The v3 payload adds sections the app does not render yet
+(`AccessoryStore`, `UpgradeCurrencyStore`, `PluginStores`) — future enhancement,
+not required to fix the breakage.
+
+**Files.** `src-tauri/src/endpoints.rs`, `src-tauri/src/store.rs`,
+`src-tauri/examples/storeprobe.rs` (new), `README.md`, `AGENTS.md`,
+`WORKLOG.md`.

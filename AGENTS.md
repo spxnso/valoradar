@@ -55,6 +55,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check          # `cargo fmt` to fix
 cargo test
 cargo test -- --ignored live_   # opt-in: needs a running, signed-in client
+cargo run --example storeprobe   # read-only Riot API drift probe (client running); prints status codes only, never tokens
 
 # Frontend (run from the repository root)
 pnpm install
@@ -93,7 +94,7 @@ competitive game.
 | Frontend timers | none — events only |
 | Hidden windows | no React work (`document.hidden` defers notifications) |
 | Roster re-renders | memoised rows; unchanged players keep object identity |
-| Store | three requests per rotation, cached on disk until Riot's own timer expires |
+| Store | two requests per rotation (storefront POST + entitlements GET), cached on disk until Riot's own timer expires |
 | Updates | one manifest probe per launch (desktop), never a timer |
 | Android (RSO) | polls only while the app is foregrounded (`Shared::active`); no overlay webview exists; OAuth refresh grant instead of lockfile reads |
 | Bundle | under 200 KB gzipped JS+CSS |

@@ -291,8 +291,9 @@ Design rules (enforced in review, see `AGENTS.md`):
 * **Foreground gate:** one `GetForegroundWindow` per key press (two stack buffers,
   no allocation) plus a `EVENT_SYSTEM_FOREGROUND` hook that fires only when the
   foreground window changes. Nothing polls, and no handle to the game is opened.
-* **Store:** three `GET`s per rotation, then served from
-  `%APPDATA%pp.valoradar.desktop\store.json` until Riot's
+* **Store:** two requests per rotation (the storefront `POST` and the
+  entitlements `GET`; offer costs ride inline in the v3 payload), then served from
+  `%APPDATA%\app.valoradar.desktop\store.json` until Riot's
   `SingleItemOffersRemainingDurationInSeconds` expires. The countdown is one
   memoised component that pauses while the window is hidden.
 * **Current match tab:** rendered only while the phase is agent select or in a

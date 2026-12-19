@@ -1,12 +1,14 @@
 //! Storefront: daily offers, the featured bundle and the Night Market.
 //!
-//! Sources (all read-only, `GET`):
-//! * `pd /store/v2/storefront/{puuid}` — `SkinsPanelLayout` (four daily offers
-//!   and the rotation timer), `FeaturedBundle` and `BonusStore` (the Night
-//!   Market; the key is absent outside an event).
-//! * `pd /store/v1/prices` — VP price per offer id, used when the storefront
-//!   entry carries no cost.
-//! * `pd /store/v1/entitlements/{puuid}` — everything the account already owns.
+//! Sources (all read-only):
+//! * `pd POST /store/v3/storefront/{puuid}` with an empty JSON body —
+//!   `SkinsPanelLayout` (four daily offers with inline `Cost`, and the
+//!   rotation timer), `FeaturedBundle` and `BonusStore` (the Night Market;
+//!   the offers list is empty outside an event). Riot removed the v2 `GET`
+//!   and the `/store/v1/prices` list in late 2026 (both answer 404 now);
+//!   v3 carries the costs inline, so no separate price request is needed.
+//! * `pd GET /store/v1/entitlements/{puuid}` — everything the account
+//!   already owns, grouped as `EntitlementsByTypes[].Entitlements[]`.
 //!
 //! Two shape details cost real debugging time and are handled explicitly:
 //!
@@ -14,16 +16,17 @@
 //!    (`.../levels/1`), so resolving names and art goes through
 //!    [`crate::assets::Skin`], which is keyed by level and names the parent. A
 //!    plain skin lookup renders every card blank.
-//! 2. **`FeaturedBundle` carries no single price.** The per-item
-//!    `BasePrice`/`DiscountedPrice` fields are zero for most accounts and there
-//!    is no `TotalDiscountedCost` in v2, so the price is summed from the items
-//!    and left `0` (a dash) when the payload does not carry one, instead of
-//!    inventing a number the player is not actually charged.
+//! 2. **Bundle prices prefer the payload's totals.** v3 carries
+//!    `TotalDiscountedCost`/`TotalBaseCost`/`TotalDiscountPercent`; when they
+//!    are absent the price is summed from the per-item
+//!    `BasePrice`/`DiscountedPrice` fields and left `0` (a dash) when the
+//!    payload carries neither, instead of inventing a number the player is
+//!    not actually charged.
 //!
 //! The storefront is cached until Riot's own rotation timer runs out, so
 //! reopening the page inside a rotation costs zero requests.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -238,14 +241,24 @@ pub struct RawBundle {
 }
 
 /// Parses `FeaturedBundle`.
+///
+/// v3 carries authoritative totals (`TotalDiscountedCost`, `TotalBaseCost`,
+/// `TotalDiscountPercent`) on the bundle; when they are absent the price is
+/// summed from the per-item `BasePrice`/`DiscountedPrice` fields. The singular
+/// `Bundle` is still present in v3; `Bundles[]` is accepted as a fallback for
+/// payloads that only carry the array.
 pub fn parse_bundle(value: &Value) -> Option<RawBundle> {
     let featured = value.get("FeaturedBundle")?;
-    let bundle = featured.get("Bundle")?;
+    let bundle = featured.get("Bundle").or_else(|| {
+        featured
+            .get("Bundles")
+            .and_then(Value::as_array)
+            .and_then(|bundles| bundles.first())
+    })?;
     let id = json_str(bundle, "DataAssetID")
         .or_else(|| json_str(bundle, "ID"))
         .filter(|id| !id.is_empty())?;
     let mut items = Vec::new();
-    // v2 has no bundle total: sum the per-item prices when they exist.
     let mut price = 0;
     let mut base_price = 0;
     for item in bundle
@@ -260,13 +273,22 @@ pub fn parse_bundle(value: &Value) -> Option<RawBundle> {
             items.push(item_id.to_ascii_lowercase());
         }
     }
-    let discount = json_i64(bundle, "DiscountPercent").unwrap_or_else(|| {
-        if base_price > price && base_price > 0 {
-            ((base_price - price) * 100) / base_price
-        } else {
-            0
-        }
-    });
+    // Authoritative totals win when the payload carries them.
+    let price = json_i64(bundle, "TotalDiscountedCost")
+        .filter(|total| *total > 0)
+        .unwrap_or(price);
+    let base_price = json_i64(bundle, "TotalBaseCost")
+        .filter(|total| *total > 0)
+        .unwrap_or(base_price);
+    let discount = json_i64(bundle, "TotalDiscountPercent")
+        .or_else(|| json_i64(bundle, "DiscountPercent"))
+        .unwrap_or_else(|| {
+            if base_price > price && base_price > 0 {
+                ((base_price - price) * 100) / base_price
+            } else {
+                0
+            }
+        });
     let seconds = json_i64(featured, "BundleRemainingDurationInSeconds")
         .or_else(|| json_i64(bundle, "DurationRemainingInSeconds"))
         .unwrap_or(0);
@@ -280,61 +302,44 @@ pub fn parse_bundle(value: &Value) -> Option<RawBundle> {
     })
 }
 
-/// Parses `pd /store/v1/prices` into offer id -> VP.
-pub fn parse_prices(value: &Value) -> HashMap<String, i64> {
-    let mut prices = HashMap::new();
-    let Some(offers) = value.get("Offers").and_then(Value::as_array) else {
-        return prices;
-    };
-    for offer in offers {
-        let Some(id) = json_str(offer, "OfferID") else {
-            continue;
-        };
-        let cost = vp_cost(offer.get("Cost"));
-        if cost > 0 {
-            prices.insert(id.to_ascii_lowercase(), cost);
+/// Parses `pd /store/v1/entitlements/{puuid}` into a set of item ids.
+///
+/// The current payload groups entitlements by item type:
+/// `EntitlementsByTypes[].Entitlements[].ItemID`. Older payloads carried a
+/// flat top-level `Entitlements` array; both are accepted so an older-shaped
+/// answer still resolves ownership.
+pub fn parse_entitlements(value: &Value) -> HashSet<String> {
+    fn collect(entries: Option<&Value>, owned: &mut HashSet<String>) {
+        for entry in entries.and_then(Value::as_array).into_iter().flatten() {
+            if let Some(id) = json_str(entry, "ItemID") {
+                owned.insert(id.to_ascii_lowercase());
+            }
         }
     }
-    prices
-}
-
-/// Parses `pd /store/v1/entitlements/{puuid}` into a set of item ids.
-pub fn parse_entitlements(value: &Value) -> HashSet<String> {
     let mut owned = HashSet::new();
-    let Some(entries) = value.get("Entitlements").and_then(Value::as_array) else {
-        return owned;
-    };
-    for entry in entries {
-        if let Some(id) = json_str(entry, "ItemID") {
-            owned.insert(id.to_ascii_lowercase());
+    collect(value.get("Entitlements"), &mut owned);
+    if let Some(groups) = value.get("EntitlementsByTypes").and_then(Value::as_array) {
+        for group in groups {
+            collect(group.get("Entitlements"), &mut owned);
         }
     }
     owned
 }
 
 /// Resolves one offer into a card: name and art from the CDN, ownership from
-/// the entitlement set, and the price list as a fallback.
-pub fn resolve(
-    offer: &RawOffer,
-    assets: &Assets,
-    owned: &HashSet<String>,
-    prices: &HashMap<String, i64>,
-) -> StoreItem {
+/// the entitlement set, and the price the payload carried inline (v3 offers
+/// always carry `Cost`; 0 renders as a dash, never an invented number).
+pub fn resolve(offer: &RawOffer, assets: &Assets, owned: &HashSet<String>) -> StoreItem {
     let key = offer.id.to_ascii_lowercase();
     let skin = assets
         .skins
         .get(&offer.id)
         .or_else(|| assets.skins.get(&key));
-    let price = if offer.price > 0 {
-        offer.price
-    } else {
-        prices.get(&key).copied().unwrap_or(0)
-    };
     StoreItem {
         id: offer.id.clone(),
         name: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
         icon: skin.map(|skin| skin.icon.clone()).unwrap_or_default(),
-        price,
+        price: offer.price,
         base_price: offer.base_price,
         discount: offer.discount,
         owned: owned.contains(&key),
@@ -401,8 +406,9 @@ fn build_auth(shared: &Arc<Shared>) -> Result<(RiotAuth, String)> {
 
 /// Loads the storefront, from cache when the rotation is still running.
 ///
-/// `force` skips the cache (manual refresh). Every network path costs three
-/// requests and nothing is fetched again until the rotation timer expires.
+/// `force` skips the cache (manual refresh). Every network path costs two
+/// requests — the storefront `POST` and the entitlements `GET` — and nothing
+/// is fetched again until the rotation timer expires.
 pub async fn load(shared: &Arc<Shared>, force: bool) -> Result<StoreView> {
     if shared.mode == "mock" {
         return crate::mock::store(shared, force);
@@ -417,35 +423,25 @@ pub async fn load(shared: &Arc<Shared>, force: bool) -> Result<StoreView> {
     let region = shared.region();
     let storefront_path = endpoints::path::storefront(&puuid);
     let entitlements_path = endpoints::path::entitlements(&puuid);
-    let storefront = shared
-        .http
-        .pd_get::<Value>(&region, &storefront_path, &auth);
-    let prices = shared
-        .http
-        .pd_get::<Value>(&region, endpoints::path::PRICES, &auth);
+    // v3 is a POST with an empty JSON body; a GET on the same path 404s.
+    let empty_body = serde_json::json!({});
+    let storefront =
+        shared
+            .http
+            .pd_post::<Value, Value>(&region, &storefront_path, &auth, &empty_body);
     let entitlements = shared
         .http
         .pd_get::<Value>(&region, &entitlements_path, &auth);
-    let (storefront, prices, entitlements) = tokio::join!(storefront, prices, entitlements);
+    let (storefront, entitlements) = tokio::join!(storefront, entitlements);
 
-    // The storefront itself is the only required payload: a missing price list
-    // or entitlement list degrades the cards, never the page.
+    // The storefront itself is the only required payload: a missing
+    // entitlement list degrades the ownership marks, never the page.
     let storefront = storefront?;
     let mut note = String::new();
-    let prices = match prices {
-        Ok(value) => parse_prices(&value),
-        Err(err) => {
-            note = format!("prices: {}", err.kind());
-            HashMap::new()
-        }
-    };
     let owned = match entitlements {
         Ok(value) => parse_entitlements(&value),
         Err(err) => {
-            if !note.is_empty() {
-                note.push_str(" · ");
-            }
-            note.push_str(&format!("entitlements: {}", err.kind()));
+            note = format!("entitlements: {}", err.kind());
             HashSet::new()
         }
     };
@@ -457,7 +453,7 @@ pub async fn load(shared: &Arc<Shared>, force: bool) -> Result<StoreView> {
     let view = StoreView {
         offers: daily
             .iter()
-            .map(|offer| resolve(offer, &assets, &owned, &prices))
+            .map(|offer| resolve(offer, &assets, &owned))
             .collect(),
         bundle_ends_at: bundle
             .as_ref()
@@ -486,7 +482,7 @@ pub async fn load(shared: &Arc<Shared>, force: bool) -> Result<StoreView> {
         }),
         night_market: bonus
             .iter()
-            .map(|offer| resolve(offer, &assets, &owned, &prices))
+            .map(|offer| resolve(offer, &assets, &owned))
             .collect(),
         night_market_ends_at: if bonus.is_empty() || bonus_seconds <= 0 {
             0
@@ -625,18 +621,6 @@ mod tests {
     }
 
     #[test]
-    fn prices_are_keyed_case_insensitively() {
-        let prices = parse_prices(&json!({
-            "Offers": [
-                { "OfferID": "LEVEL-VANDAL", "Cost": cost(1775) },
-                { "OfferID": "level-op", "Cost": {} }
-            ]
-        }));
-        assert_eq!(prices.get("level-vandal"), Some(&1775));
-        assert!(!prices.contains_key("level-op"));
-    }
-
-    #[test]
     fn entitlements_lowercase_the_item_ids() {
         let owned = parse_entitlements(&json!({
             "Entitlements": [
@@ -647,6 +631,79 @@ mod tests {
         assert!(owned.contains("level-vandal"));
         assert!(owned.contains("item-2"));
         assert_eq!(owned.len(), 2);
+    }
+
+    #[test]
+    fn entitlements_read_the_v3_grouped_shape() {
+        // Live v3 payload: entitlements grouped by item type.
+        let owned = parse_entitlements(&json!({
+            "EntitlementsByTypes": [
+                {
+                    "ItemTypeID": "t1",
+                    "Entitlements": [
+                        { "TypeID": "e7c63390", "ItemID": "LEVEL-VANDAL" },
+                        { "TypeID": "bcef87d6", "ItemID": "item-2" }
+                    ]
+                },
+                {
+                    "ItemTypeID": "t2",
+                    "Entitlements": [{ "TypeID": "e7c63390", "ItemID": "item-3" }]
+                }
+            ]
+        }));
+        assert!(owned.contains("level-vandal"));
+        assert!(owned.contains("item-2"));
+        assert!(owned.contains("item-3"));
+        assert_eq!(owned.len(), 3);
+    }
+
+    #[test]
+    fn malformed_entitlements_stay_empty() {
+        assert!(parse_entitlements(&json!({ "EntitlementsByTypes": "nope" })).is_empty());
+        assert!(parse_entitlements(&json!({})).is_empty());
+        assert!(parse_entitlements(&json!({ "Entitlements": [ { "TypeID": "x" } ] })).is_empty());
+    }
+
+    #[test]
+    fn bundle_totals_win_over_the_item_sum() {
+        let mut sample = storefront_sample();
+        sample["FeaturedBundle"]["Bundle"]["TotalDiscountedCost"] = json!(2200);
+        sample["FeaturedBundle"]["Bundle"]["TotalBaseCost"] = json!(3000);
+        sample["FeaturedBundle"]["Bundle"]["TotalDiscountPercent"] = json!(27);
+        let bundle = parse_bundle(&sample).expect("bundle");
+        assert_eq!(bundle.price, 2200);
+        assert_eq!(bundle.base_price, 3000);
+        assert_eq!(bundle.discount, 27);
+    }
+
+    #[test]
+    fn a_bundle_listed_only_in_the_array_is_found() {
+        // v3 payloads may carry only the Bundles array, with totals inline.
+        let value = json!({
+            "FeaturedBundle": {
+                "Bundles": [
+                    {
+                        "ID": "bundle-array",
+                        "DataAssetID": "bundle-array",
+                        "TotalDiscountedCost": 4100,
+                        "TotalBaseCost": 5000,
+                        "TotalDiscountPercent": 18,
+                        "DurationRemainingInSeconds": 3600,
+                        "Items": [
+                            { "Item": { "ItemID": "item-9" }, "BasePrice": 5000, "DiscountedPrice": 4100 }
+                        ]
+                    }
+                ],
+                "BundleRemainingDurationInSeconds": 7200
+            }
+        });
+        let bundle = parse_bundle(&value).expect("bundle");
+        assert_eq!(bundle.id, "bundle-array");
+        assert_eq!(bundle.price, 4100);
+        assert_eq!(bundle.base_price, 5000);
+        assert_eq!(bundle.discount, 18);
+        assert_eq!(bundle.seconds, 7200);
+        assert_eq!(bundle.items, vec!["item-9".to_string()]);
     }
 
     #[test]
@@ -661,7 +718,6 @@ mod tests {
             },
             &assets,
             &owned,
-            &HashMap::new(),
         );
         assert_eq!(item.name, "Prime Vandal");
         assert!(item.icon.ends_with("displayicon.png"));
@@ -679,7 +735,6 @@ mod tests {
             },
             &Assets::default(),
             &HashSet::new(),
-            &HashMap::new(),
         );
         assert!(item.name.is_empty());
         assert!(item.icon.is_empty());
@@ -688,9 +743,9 @@ mod tests {
     }
 
     #[test]
-    fn the_price_list_fills_in_an_offer_without_a_cost() {
-        let mut prices = HashMap::new();
-        prices.insert("level-op".to_string(), 990);
+    fn an_offer_without_a_cost_renders_a_dash_price() {
+        // v3 carries costs inline; when one is missing the card shows the
+        // muted dash instead of an invented number.
         let item = resolve(
             &RawOffer {
                 id: "level-op".to_string(),
@@ -698,9 +753,72 @@ mod tests {
             },
             &Assets::default(),
             &HashSet::new(),
-            &prices,
         );
-        assert_eq!(item.price, 990);
+        assert_eq!(item.price, 0);
+    }
+
+    #[test]
+    fn the_v3_daily_shape_parses_with_inline_costs() {
+        // Live v3 entries carry IsDirectPurchase/StartDate/Rewards around the
+        // same OfferID + Cost block, plus sections this app does not render.
+        let value = json!({
+            "SkinsPanelLayout": {
+                "SingleItemOffers": ["level-vandal"],
+                "SingleItemStoreOffers": [
+                    {
+                        "OfferID": "level-vandal",
+                        "Cost": cost(1775),
+                        "IsDirectPurchase": true,
+                        "Rewards": [{ "ItemID": "level-vandal", "ItemTypeID": "t", "Quantity": 1 }],
+                        "StartDate": "2026-12-19T00:00:00Z"
+                    }
+                ],
+                "SingleItemOffersRemainingDurationInSeconds": 3600
+            },
+            "AccessoryStore": {
+                "AccessoryStoreOffers": [],
+                "AccessoryStoreRemainingDurationInSeconds": 10
+            },
+            "UpgradeCurrencyStore": { "UpgradeCurrencyOffers": [] }
+        });
+        let (offers, seconds) = parse_daily(&value);
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].id, "level-vandal");
+        assert_eq!(offers[0].price, 1775);
+        assert_eq!(seconds, 3600);
+    }
+
+    #[test]
+    fn the_v3_night_market_shape_parses() {
+        // Live v3 entries wrap the same Offer block in BonusOfferID/IsSeen.
+        let value = json!({
+            "BonusStore": {
+                "BonusStoreOffers": [
+                    {
+                        "BonusOfferID": "bonus-1",
+                        "IsSeen": false,
+                        "Offer": {
+                            "OfferID": "level-vandal",
+                            "Cost": cost(1775),
+                            "IsDirectPurchase": true,
+                            "Rewards": [{ "ItemID": "level-vandal", "ItemTypeID": "t", "Quantity": 1 }],
+                            "StartDate": "2026-12-19T00:00:00Z"
+                        },
+                        "DiscountCosts": cost(1199),
+                        "DiscountPercent": 32
+                    }
+                ],
+                "BonusStoreRemainingDurationInSeconds": 1000,
+                "BonusStoreSecondsSinceItStarted": 20
+            }
+        });
+        let (offers, seconds) = parse_night_market(&value);
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].id, "level-vandal");
+        assert_eq!(offers[0].price, 1199);
+        assert_eq!(offers[0].base_price, 1775);
+        assert_eq!(offers[0].discount, 32);
+        assert_eq!(seconds, 1000);
     }
 
     #[test]
