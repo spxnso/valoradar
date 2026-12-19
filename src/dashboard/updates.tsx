@@ -1,4 +1,6 @@
-import { memo, useState } from "react";
+import { memo, useCallback, useEffect } from "react";
+import { openReleaseLink } from "../lib/api";
+import { Markdown } from "../lib/markdown";
 import type { UpdateState } from "../lib/store";
 
 /** Everything the update UI needs, handed down from the dashboard root. */
@@ -8,6 +10,7 @@ export interface UpdateControls {
   error: string;
   onCheck: () => void;
   onInstall: () => void;
+  onOpenDialog: () => void;
 }
 
 /** Whole percents of the download, or null while the total is unknown. */
@@ -25,40 +28,101 @@ function progressText(state: UpdateState): string {
 }
 
 /**
- * Slim strip in the banner stack when a newer signed build exists. Dismissing
- * hides it for the session only; the settings card always tells the truth.
+ * Modal prompt shown on launch (when a newer signed build exists) and when
+ * the settings check finds one. The release notes are remote markdown, so
+ * they render through the element-only renderer and links open via Rust,
+ * which allowlists the host. Escape or the backdrop dismisses it.
  */
-export const UpdateBanner = memo(function UpdateBanner({
+export const UpdateDialog = memo(function UpdateDialog({
   controls,
+  open,
+  onClose,
 }: {
   controls: UpdateControls;
+  open: boolean;
+  onClose: () => void;
 }) {
-  const [dismissed, setDismissed] = useState(false);
-  const { state, busy, onInstall } = controls;
+  const { state, busy, error, onInstall } = controls;
   const status = state.status;
-  if (!status?.available || dismissed) return null;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  const handleLink = useCallback((url: string) => {
+    void openReleaseLink(url).catch(() => undefined);
+  }, []);
+
+  if (!open || !status?.available || !status.version) return null;
+  const pct = progressPct(state);
   return (
-    <div className="update-banner" role="status">
-      <span className="update-banner__text">
-        {state.installed
-          ? `Update ${status.version} is staged — restart Valoradar to apply it.`
-          : state.progress
-            ? `Downloading ${status.version}… ${progressText(state)}`
-            : `Valoradar ${status.version} is available.`}
-      </span>
-      {state.installed ? null : (
-        <button className="button" onClick={onInstall} disabled={busy}>
-          {busy ? "Installing…" : "Install"}
-        </button>
-      )}
-      <button className="button ghost" onClick={() => setDismissed(true)}>
-        Dismiss
-      </button>
+    <div
+      className="update-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="update-dialog" role="dialog" aria-modal="true" aria-label="Update available">
+        <header className="update-dialog__header">
+          <span className="brand__mark" aria-hidden="true" />
+          <h2 className="update-dialog__title">A new update is available</h2>
+          <span className="update-dialog__versions">
+            {status.currentVersion} → {status.version}
+          </span>
+        </header>
+        <div className="update-dialog__notes">
+          {status.notes ? (
+            <Markdown text={status.notes} onLink={handleLink} />
+          ) : (
+            <p className="update-dialog__empty">No release notes.</p>
+          )}
+        </div>
+        {state.progress ? (
+          <div className="update-dialog__progress">
+            <div className="update-progress">
+              <div
+                className="update-progress__fill"
+                style={{ width: `${pct ?? 100}%` }}
+              />
+            </div>
+            <span className="update-dialog__progress-text">
+              Downloading… {progressText(state)}
+            </span>
+          </div>
+        ) : null}
+        {state.installed ? (
+          <p className="update-dialog__staged">
+            Update staged — restart Valoradar to apply it.
+          </p>
+        ) : null}
+        <footer className="update-dialog__footer">
+          <span className="update-dialog__error">{error}</span>
+          {state.installed ? (
+            <button className="button" onClick={onClose}>
+              Close
+            </button>
+          ) : (
+            <>
+              <button className="button ghost" onClick={onClose} disabled={busy}>
+                Later
+              </button>
+              <button className="button" onClick={onInstall} disabled={busy}>
+                {busy ? `Installing…${pct !== null ? ` ${pct}%` : ""}` : "Install update"}
+              </button>
+            </>
+          )}
+        </footer>
+      </div>
     </div>
   );
 });
 
-/** Settings card: installed version, manual check, install with progress. */
+/** Settings card: installed version, manual check, link to the dialog. */
 export const UpdateSection = memo(function UpdateSection({
   controls,
   version,
@@ -66,7 +130,7 @@ export const UpdateSection = memo(function UpdateSection({
   controls: UpdateControls;
   version: string;
 }) {
-  const { state, busy, error, onCheck, onInstall } = controls;
+  const { state, busy, error, onCheck, onOpenDialog } = controls;
   const status = state.status;
   return (
     <section className="card settings__section">
@@ -89,11 +153,6 @@ export const UpdateSection = memo(function UpdateSection({
           {status && !status.available ? (
             <p className="settings__copy settings__copy--muted">
               No newer build right now.
-            </p>
-          ) : null}
-          {status?.notes ? (
-            <p className="settings__copy settings__copy--muted update-notes">
-              {status.notes}
             </p>
           ) : null}
           {state.progress ? (
@@ -121,9 +180,9 @@ export const UpdateSection = memo(function UpdateSection({
             <button className="button" onClick={onCheck} disabled={busy}>
               {busy && !state.progress ? "Checking…" : "Check for updates"}
             </button>
-            {status?.available && !state.installed && !state.progress ? (
-              <button className="button" onClick={onInstall} disabled={busy}>
-                Download and install
+            {status?.available && !state.installed ? (
+              <button className="button ghost" onClick={onOpenDialog} disabled={busy}>
+                View update
               </button>
             ) : null}
           </div>

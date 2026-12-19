@@ -46,9 +46,26 @@ pub struct UpdateProgress {
     pub total: Option<u64>,
 }
 
+/// Sample notes for `VALORADAR_MOCK_UPDATE=1`: exercises the update dialog's
+/// markdown rendering (headings, bold, lists, links, inline code) offline.
+const MOCK_UPDATE_NOTES: &str = "## [9.9.9](https://github.com/spxnso/valoradar/compare/v0.2.1...v9.9.9) (2026-12-19)\n\n### Features\n\n* **dialog:** update prompt with rendered markdown notes ([abc1234](https://github.com/spxnso/valoradar/commit/abc1234))\n\n### Bug Fixes\n\n* **store:** sample fix with `inline code` and *italic text*\n\n---\n\nSee the [full changelog](https://github.com/spxnso/valoradar/blob/main/CHANGELOG.md).\n";
+
 /// Status a mock run reports: supported, current, nothing available. Keeps
 /// `--mock` offline while letting the settings card be exercised.
+/// `VALORADAR_MOCK_UPDATE=1` instead reports a fake available update with
+/// sample markdown notes so the update dialog can be reviewed without a
+/// real release.
 pub fn mock_status(app: &AppHandle) -> UpdateStatus {
+    if std::env::var("VALORADAR_MOCK_UPDATE").is_ok_and(|value| value == "1") {
+        return UpdateStatus {
+            supported: supported(),
+            available: true,
+            current_version: app.package_info().version.to_string(),
+            version: Some("9.9.9".to_string()),
+            notes: Some(MOCK_UPDATE_NOTES.to_string()),
+            date: Some("2026-12-19".to_string()),
+        };
+    }
     UpdateStatus {
         supported: supported(),
         available: false,
@@ -57,6 +74,29 @@ pub fn mock_status(app: &AppHandle) -> UpdateStatus {
         notes: None,
         date: None,
     }
+}
+
+/// True when a release-notes link may be opened: https on the project host
+/// only. The notes are remote markdown, so nothing else is followed.
+fn allowed_release_host(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    parsed.scheme() == "https" && parsed.host_str() == Some(crate::endpoints::RELEASE_NOTES_HOST)
+}
+
+/// Opens a link from the rendered release notes in the system browser.
+/// Runs on every platform (the opener plugin has a mobile backend); the
+/// allowlist keeps the frontend from opening arbitrary URLs.
+pub fn open_release_link(app: &AppHandle, url: &str) -> Result<()> {
+    use tauri_plugin_opener::OpenerExt;
+
+    if !allowed_release_host(url) {
+        return Err(crate::error::Error::Shape("release link host"));
+    }
+    app.opener()
+        .open_url(url, None::<String>)
+        .map_err(|err| crate::error::Error::Update(format!("opener: {err}")))
 }
 
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -194,3 +234,32 @@ mod imp {
 }
 
 pub use imp::{check, check_on_startup, install};
+
+#[cfg(test)]
+mod tests {
+    use super::allowed_release_host;
+
+    #[test]
+    fn release_links_are_allowlisted() {
+        assert!(allowed_release_host(
+            "https://github.com/spxnso/valoradar/compare/v0.2.0...v0.2.1"
+        ));
+        assert!(allowed_release_host(
+            "https://github.com/spxnso/valoradar/commit/7e37fad"
+        ));
+        assert!(allowed_release_host(
+            "https://github.com/spxnso/valoradar/blob/main/CHANGELOG.md"
+        ));
+    }
+
+    #[test]
+    fn foreign_links_are_refused() {
+        assert!(!allowed_release_host("http://github.com/spxnso/valoradar"));
+        assert!(!allowed_release_host("https://evil.com/x"));
+        assert!(!allowed_release_host("https://github.com.evil.com/x"));
+        assert!(!allowed_release_host("https://evil.github.com/x"));
+        assert!(!allowed_release_host("javascript:alert(1)"));
+        assert!(!allowed_release_host("not a url"));
+        assert!(!allowed_release_host(""));
+    }
+}

@@ -90,6 +90,8 @@ export const OVERLAY_VISIBILITY_EVENT = "valoradar://overlay-visibility";
 export const checkUpdate = () => invoke<UpdateStatus>("check_update");
 /** Downloads and stages the update; progress arrives as events. */
 export const installUpdate = () => invoke<void>("install_update");
+/** Opens a release-notes link in the system browser (Rust allowlists the host). */
+export const openReleaseLink = (url: string) => invoke<void>("open_release_link", { url });
 
 /** Once per launch: the full update status, available or not. */
 export const UPDATE_STATUS_EVENT = "valoradar://update-status";

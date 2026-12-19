@@ -139,6 +139,10 @@ pub const HENRIK_BASE: &str = "https://api.henrikdev.xyz";
 pub const UPDATE_MANIFEST: &str =
     "https://github.com/spxnso/valoradar/releases/latest/download/latest.json";
 
+/// The only host links in the rendered release notes may open. The notes are
+/// remote markdown, so the link opener allowlists this host over https.
+pub const RELEASE_NOTES_HOST: &str = "github.com";
+
 /// Paths of the community stats API. Kept apart from [`path`] because they are
 /// not Riot endpoints and must never be mixed with them.
 pub mod henrik_path {

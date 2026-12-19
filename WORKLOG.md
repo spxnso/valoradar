@@ -1228,3 +1228,47 @@ not required to fix the breakage.
 **Files.** `src-tauri/src/endpoints.rs`, `src-tauri/src/store.rs`,
 `src-tauri/examples/storeprobe.rs` (new), `README.md`, `AGENTS.md`,
 `WORKLOG.md`.
+
+## 2026-12-19 · Chunk 14 — Update prompt dialog with rendered markdown notes
+
+**Request.** Replace the slim update banner with a modal dialog that opens on
+launch (when a newer signed build exists) and when the settings check finds
+one: "A new update is available", with the release notes rendered as markdown.
+
+**What changed.**
+- `src/lib/markdown.tsx` (new): a small dependency-free markdown renderer that
+  produces React elements only — never HTML strings — so remote note content
+  cannot inject markup. Supports the release-please subset: headings (h1-h4),
+  paragraphs, bullet/ordered lists, bold, italic, inline code, links and
+  horizontal rules. Links are reported through an `onLink` callback instead of
+  navigating the webview. Bundle cost: +1.35 kB gzip JS, +0.38 kB CSS.
+- `updater::open_release_link` (new command): opens a note link in the system
+  browser via the opener plugin (all platforms). The notes are remote
+  markdown, so the URL must parse, be https, and match
+  `endpoints::RELEASE_NOTES_HOST` (`github.com`) exactly — subdomains,
+  lookalike hosts, http and `javascript:` are refused. Unit tests cover the
+  allowlist (207 tests passing, +2).
+- `UpdateDialog` (`src/dashboard/updates.tsx`): modal in the card chamfer
+  language (outer frame layer + 1px-inner fill, flat dim backdrop, no blur).
+  Header carries the brand mark, the title and `current → new` versions; the
+  notes area scrolls; download progress and the staged/restart state render
+  inside the dialog; footer has Later + Install update (Escape and backdrop
+  click dismiss).
+- `Dashboard.tsx`: the dialog opens once per version from one effect on the
+  update store — the launch probe and the manual check share the store, so
+  both paths are covered. Dismissing keeps it closed until the next launch;
+  the settings card gains a "View update" button to reopen it. The old
+  `UpdateBanner` strip and its CSS are removed; the card no longer dumps raw
+  markdown.
+- Mock demo: `VALORADAR_MOCK_UPDATE=1 pnpm mock` makes `mock_status` report a
+  fake 9.9.9 update with sample markdown notes (headings, bold, lists, links,
+  inline code, hr) so the dialog can be reviewed offline via Settings →
+  Updates → Check for updates.
+
+**Verification.** `cargo fmt --check`, `clippy -D warnings`, 207 tests and
+`pnpm build` all green; bundle 96.75 kB JS + 9.91 kB CSS gzip (budget 200 kB).
+
+**Files.** `src/lib/markdown.tsx` (new), `src/lib/api.ts`,
+`src/dashboard/updates.tsx`, `src/dashboard/Dashboard.tsx`, `src/styles.css`,
+`src-tauri/src/updater.rs`, `src-tauri/src/commands.rs`,
+`src-tauri/src/endpoints.rs`, `src-tauri/src/lib.rs`, `WORKLOG.md`.

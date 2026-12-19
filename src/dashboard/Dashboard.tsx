@@ -39,7 +39,7 @@ import { SignInPanel } from "./SignInPanel";
 import { PlayerSearch, type SearchTarget } from "./Search";
 import { StorePage } from "./Store";
 import { DiagnosticsBar, SettingsPanel } from "./SettingsPanel";
-import { UpdateBanner, type UpdateControls } from "./updates";
+import { UpdateDialog, type UpdateControls } from "./updates";
 
 type Tab = "overview" | "matches" | "live" | "store" | "settings";
 
@@ -116,6 +116,9 @@ export function Dashboard() {
   const update = useUpdate();
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateError, setUpdateError] = useState("");
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  /** Version the dialog already opened for; resets each launch. */
+  const updatePromptedRef = useRef("");
 
   /** Manual update check; the startup probe already populated the store. */
   const checkUpdateNow = useCallback(() => {
@@ -139,6 +142,9 @@ export function Dashboard() {
       .finally(() => setUpdateBusy(false));
   }, []);
 
+  const openUpdateDialog = useCallback(() => setUpdateDialogOpen(true), []);
+  const closeUpdateDialog = useCallback(() => setUpdateDialogOpen(false), []);
+
   const updateControls: UpdateControls = useMemo(
     () => ({
       state: update,
@@ -146,9 +152,23 @@ export function Dashboard() {
       error: updateError,
       onCheck: checkUpdateNow,
       onInstall: installUpdateNow,
+      onOpenDialog: openUpdateDialog,
     }),
-    [update, updateBusy, updateError, checkUpdateNow, installUpdateNow],
+    [update, updateBusy, updateError, checkUpdateNow, installUpdateNow, openUpdateDialog],
   );
+
+  /**
+   * Opens the update dialog once per version when a newer build exists. The
+   * launch probe and the manual check share the store, so one effect covers
+   * both; dismissing keeps it closed until the next launch or "View update".
+   */
+  useEffect(() => {
+    const status = update.status;
+    if (!status?.available || !status.version || update.installed) return;
+    if (updatePromptedRef.current === status.version) return;
+    updatePromptedRef.current = status.version;
+    setUpdateDialogOpen(true);
+  }, [update.status, update.installed]);
 
   useEffect(() => {
     let cancelled = false;
@@ -412,7 +432,6 @@ export function Dashboard() {
           />
         ) : null}
         <SignInPanel meta={meta} onMeta={setMeta} />
-        <UpdateBanner controls={updateControls} />
         {profile.error ? (
           <StatusBanner
             tone="warn"
@@ -562,6 +581,11 @@ export function Dashboard() {
       </main>
 
       <DiagnosticsBar diagnostics={diagnostics} />
+      <UpdateDialog
+        controls={updateControls}
+        open={updateDialogOpen}
+        onClose={closeUpdateDialog}
+      />
     </div>
   );
 }

@@ -343,6 +343,14 @@ pub async fn install_update(
         .map_err(|err| err.kind().to_string())
 }
 
+/// Opens a link from the rendered release notes in the system browser.
+/// Rust allowlists the host ([`crate::updater::open_release_link`]) — the
+/// frontend never opens arbitrary URLs from remote markdown.
+#[tauri::command]
+pub async fn open_release_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    crate::updater::open_release_link(&app, &url).map_err(|err| err.kind().to_string())
+}
+
 /// Runs the profile refresh once and reports whether it succeeded.
 pub async fn refresh_once(shared: &Arc<Shared>) -> Result<(), Error> {
     profile::refresh(shared).await

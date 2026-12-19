@@ -97,6 +97,7 @@ pub fn run(mock: bool) -> Result<(), Box<dyn std::error::Error>> {
             commands::set_app_active,
             commands::check_update,
             commands::install_update,
+            commands::open_release_link,
         ])
         .setup(move |app| {
             let data_dir = app.path().app_data_dir()?;
