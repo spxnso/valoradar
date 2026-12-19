@@ -1311,3 +1311,48 @@ budget 200 kB).
 **Files.** `src-tauri/src/profile.rs`, `src-tauri/src/mock.rs`,
 `src/dashboard/panels.tsx`, `src/dashboard/Dashboard.tsx`, `src/styles.css`,
 `WORKLOG.md`.
+
+## 2026-12-19 · Chunk 16 — Hotfix: match history blank after 0.4.0 (Riot caps endIndex at 20)
+
+**Incident.** After updating to 0.4.0 the dashboard loaded identity, rank and
+RR but everything match-derived was empty: 0 matches, K/D/HS%/WR dashes, no
+agent/map/weapon roll-ups, no icons that come from match rows. Player
+profiles opened from the live roster rendered text but the user reported
+missing icons.
+
+**Diagnosis (live, read-only).** The backend was healthy — match details and
+player stats were being cached on disk — so the break was in one fetch. A new
+read-only probe (`src-tauri/examples/historyprobe.rs`, same pattern as
+`storeprobe`; status codes and id counts only, never tokens) replayed the
+history request against the running client:
+
+- `endIndex=10` → 200, 10 ids
+- `endIndex=20` → 200, 20 ids
+- `endIndex=30` → **HTTP 400**
+
+Chunk 15 raised `HISTORY_LEN` from 10 to 30; Riot refuses `endIndex` above 20
+on `/match-history/v1/history/{puuid}`, the request failed, and the graceful
+degradation turned that into "no matches" everywhere. `competitiveupdates`
+tolerates `size=30`, which is why the RR graph kept working.
+
+**Fix.**
+- `profile::HISTORY_LEN` 30 → **20** (the verified maximum) and
+  `RR_HISTORY_LEN` back to 20 so RR deltas cover every loaded row.
+- New `fetch_history` helper + one retry at `HISTORY_FALLBACK_LEN` (10) when
+  the wide request is refused, so a future Riot cap change degrades to fewer
+  rows instead of none. All other callers were already under the cap
+  (`players::MATCHES` 10, `state::RECENT_LEN` 5).
+- The cap is documented on `endpoints::path::match_history` and on the
+  constant; `historyprobe` stays in the repo as a diagnostic (AGENTS.md).
+- Player-profile icons: reproduced by clicking through two roster players
+  under CDP in a fresh 0.4.0 session — both profiles loaded with every image
+  OK (22/22), so that path is healthy; the user's session had additionally
+  been updated underneath itself (the NSIS installer ran while the app was
+  open), which can leave a running session serving stale state. Re-check
+  after the 0.4.1 restart; the report stays open if it reproduces.
+
+**Verification.** `cargo fmt --check`, `clippy -D warnings`, 207 tests green;
+the probe re-run confirms 20 answers and 30 refuses. Frontend untouched.
+
+**Files.** `src-tauri/src/profile.rs`, `src-tauri/src/endpoints.rs`,
+`src-tauri/examples/historyprobe.rs` (new), `AGENTS.md`, `WORKLOG.md`.

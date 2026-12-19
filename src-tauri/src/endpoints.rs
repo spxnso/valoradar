@@ -249,6 +249,11 @@ pub mod path {
     }
 
     /// Last N match ids for a PUUID.
+    ///
+    /// Riot refuses `endIndex` above 20 (HTTP 400; verified 2026-12-19 with
+    /// `cargo run --example historyprobe`: 10 and 20 answer, 30 does not), so
+    /// callers must keep `count` at or under 20 — `profile::HISTORY_LEN`
+    /// retries at a smaller page when the wide request is refused.
     pub fn match_history(puuid: &str, count: usize) -> String {
         // Riot serves match history under `/history/`; the older `/players/`
         // form answers 404 RESOURCE_NOT_FOUND.

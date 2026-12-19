@@ -56,6 +56,7 @@ cargo fmt --check          # `cargo fmt` to fix
 cargo test
 cargo test -- --ignored live_   # opt-in: needs a running, signed-in client
 cargo run --example storeprobe   # read-only Riot API drift probe (client running); prints status codes only, never tokens
+cargo run --example historyprobe # same for match-history endIndex caps (10/20 answer, 30 -> HTTP 400)
 
 # Frontend (run from the repository root)
 pnpm install

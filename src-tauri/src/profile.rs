@@ -20,10 +20,17 @@ use crate::util::unix_now;
 /// Matches shown in the dashboard history. Details are read through the
 /// on-disk match store, so a refresh only pays for matches played since the
 /// last one; the first refresh after this grew pays once per older match.
-const HISTORY_LEN: usize = 30;
+///
+/// Riot refuses `endIndex` above 20 on this endpoint (HTTP 400, verified
+/// 2026-12-19: 10 and 20 answer, 30 does not) — do not raise this past 20
+/// without re-probing (`cargo run --example historyprobe`).
+const HISTORY_LEN: usize = 20;
+/// Page size the history request falls back to when the wide one is refused,
+/// so a future Riot cap change degrades to fewer rows instead of none.
+const HISTORY_FALLBACK_LEN: usize = 10;
 /// RR points shown in the graph and matched against history rows for the
 /// per-match RR delta; kept at the history length so ranked rows do not dash.
-const RR_HISTORY_LEN: usize = 30;
+const RR_HISTORY_LEN: usize = 20;
 /// Matches aggregated into K/D and win rate.
 const RECENT_LEN: usize = 5;
 
@@ -88,6 +95,21 @@ fn build_auth(shared: &Arc<Shared>) -> Result<Credentials> {
     })
 }
 
+/// One match-history page: the id list Riot returns for `count` rows.
+async fn fetch_history(
+    shared: &Arc<Shared>,
+    region: &str,
+    puuid: &str,
+    auth: &RiotAuth,
+    count: usize,
+) -> Result<Vec<(String, i64)>> {
+    let value = shared
+        .http
+        .pd_get::<Value>(region, &endpoints::path::match_history(puuid, count), auth)
+        .await?;
+    Ok(stats::parse_match_history(&value))
+}
+
 async fn refresh_inner(shared: &Arc<Shared>) -> Result<()> {
     let Credentials {
         auth,
@@ -123,19 +145,19 @@ async fn refresh_inner(shared: &Arc<Shared>) -> Result<()> {
         }
     };
 
-    let ids = match shared
-        .http
-        .pd_get::<Value>(
-            &region,
-            &endpoints::path::match_history(&puuid, HISTORY_LEN),
-            &auth,
-        )
-        .await
-    {
-        Ok(value) => stats::parse_match_history(&value),
+    // Riot caps endIndex on this endpoint; when the wide request is refused,
+    // retry once at the long-known page size before giving up on history.
+    let ids = match fetch_history(shared, &region, &puuid, &auth, HISTORY_LEN).await {
+        Ok(ids) => ids,
         Err(err) => {
-            eprintln!("valoradar: match history unavailable: {err}");
-            Vec::new()
+            eprintln!("valoradar: match history unavailable at {HISTORY_LEN}: {err}");
+            match fetch_history(shared, &region, &puuid, &auth, HISTORY_FALLBACK_LEN).await {
+                Ok(ids) => ids,
+                Err(err) => {
+                    eprintln!("valoradar: match history unavailable: {err}");
+                    Vec::new()
+                }
+            }
         }
     };
 
