@@ -34,6 +34,39 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
+  debug-signing:
+    # TEMPORARY: diagnose the v0.2.0 build failure. Revert after diagnosis.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test signing key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          {
+            echo "key_len=${#TAURI_SIGNING_PRIVATE_KEY}"
+            echo "key_lines=$(printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" | wc -l)"
+            echo "key_head=$(printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" | head -c 40)"
+            echo "pw_len=${#TAURI_SIGNING_PRIVATE_KEY_PASSWORD}"
+            echo "test" > dummy.txt
+            npx -y @tauri-apps/cli signer sign dummy.txt < /dev/null 2>&1 | head -20
+            ls -la dummy.txt.sig 2>&1
+          } > sign-debug.log 2>&1
+          cat sign-debug.log
+      - name: Post debug log
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const log = fs.existsSync('sign-debug.log') ? fs.readFileSync('sign-debug.log', 'utf8') : '(no log)';
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: 'debug: signing test ' + context.sha.slice(0, 7) + ' (safe to delete)',
+              body: '```\n' + log.slice(-4000) + '\n```',
+            });
+
   build-windows:
     needs: release-please
     # Only when this run actually published a release (i.e. the release PR was
