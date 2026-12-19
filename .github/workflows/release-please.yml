@@ -29,40 +29,10 @@ jobs:
       tag_name: ${{ steps.rp.outputs['src-tauri--tag_name'] }}
       body: ${{ steps.rp.outputs['src-tauri--body'] }}
     steps:
-      - uses: actions/checkout@v4
-
       - uses: googleapis/release-please-action@v4
         id: rp
-        # TEMPORARY debug aid: let the diagnosis step below run on failure.
-        continue-on-error: true
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Capture release-please failure for diagnosis
-        if: steps.rp.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const { execSync } = require('child_process');
-            let log = '';
-            try {
-              log = execSync(
-                'npx -y release-please@16 release-pr --repo-url=' + process.env.GITHUB_REPOSITORY +
-                ' --target-branch=main --token=' + process.env.GH_TOKEN +
-                ' --config-file=release-please-config.json --manifest-file=.release-please-manifest.json',
-                { encoding: 'utf8', stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 }
-              );
-            } catch (e) {
-              log = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
-            }
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: 'debug: release-please failure ' + context.sha.slice(0, 7) + ' (safe to delete)',
-              body: 'Auto-generated diagnosis log.\n\n```\n' + log.slice(-6000) + '\n```',
-            });
 
   build-windows:
     needs: release-please
