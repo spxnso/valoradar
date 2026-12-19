@@ -1147,3 +1147,21 @@ must stay public for the unauthenticated manifest fetch.
 `.release-please-manifest.json` (new), `CHANGELOG.md` (new),
 `.github/workflows/release-please.yml` (new, replaces release.yml),
 `scripts/bump-version.mjs` (deleted), `README.md`, `AGENTS.md`, `WORKLOG.md`.
+
+**Chunk 12 addendum — first release-please run (2026-12-19).** The first
+workflow run failed twice before the release PR appeared; root causes, found
+by temporarily posting CLI output as repo issues (anonymous API cannot read
+Actions logs): (1) the repo setting "Allow GitHub Actions to create and
+approve pull requests" was disabled — 403 on PR creation, flipped by the user
+in Settings -> Actions; (2) `issues: write` was missing from the workflow
+permissions (explicit maps set unlisted scopes to none) and
+`bump-minor-pre-major: true` was added so `feat` on 0.x proposes a minor bump.
+Release PR #2 (0.1.0 -> 0.2.0) then opened with exactly the right files:
+Cargo.toml, Cargo.lock, tauri.conf.json (GenericJson extra-file), manifest and
+the root CHANGELOG.md. The merge built tag v0.2.0 + release, but the build
+job failed: a debug job proved `TAURI_SIGNING_PRIVATE_KEY` arrived empty in
+CI (secret missing/misnamed/wrong tab). Workflow hardened in response: a
+pre-flight step fails with a readable `::error::` annotation when the secret
+is empty, and `workflow_dispatch` accepts a tag input to re-build an existing
+release (notes read back via API so they are not clobbered) — the recovery
+path for v0.2.0 without deleting the tag.

@@ -9,12 +9,21 @@ name: release
 #                     attaches the signed Windows installer, its .sig and the
 #                     updater's latest.json to that same release.
 # Commits that are not conventional (no type prefix) are ignored for versioning.
+#
+# Manual recovery: Actions -> release -> Run workflow -> enter an existing tag
+# (e.g. v0.2.0) to re-build and attach assets to that release. The existing
+# release notes are read back and passed through, so they are not clobbered.
 
 on:
   push:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Re-build assets for an existing tag, e.g. v0.2.0'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -34,50 +43,44 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-  debug-signing:
-    # TEMPORARY: diagnose the v0.2.0 build failure. Revert after diagnosis.
-    runs-on: ubuntu-latest
-    steps:
-      - name: Test signing key
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          {
-            echo "key_len=${#TAURI_SIGNING_PRIVATE_KEY}"
-            echo "key_lines=$(printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" | wc -l)"
-            echo "key_head=$(printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" | head -c 40)"
-            echo "pw_len=${#TAURI_SIGNING_PRIVATE_KEY_PASSWORD}"
-            echo "test" > dummy.txt
-            npx -y @tauri-apps/cli signer sign dummy.txt < /dev/null 2>&1 | head -20
-            ls -la dummy.txt.sig 2>&1
-          } > sign-debug.log 2>&1
-          cat sign-debug.log
-      - name: Post debug log
-        if: always()
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            const log = fs.existsSync('sign-debug.log') ? fs.readFileSync('sign-debug.log', 'utf8') : '(no log)';
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: 'debug: signing test ' + context.sha.slice(0, 7) + ' (safe to delete)',
-              body: '```\n' + log.slice(-4000) + '\n```',
-            });
-
   build-windows:
     needs: release-please
-    # Only when this run actually published a release (i.e. the release PR was
-    # merged). Runs in the same workflow on purpose: tags and releases created
-    # with GITHUB_TOKEN do not trigger other workflows.
-    if: needs.release-please.outputs.release_created == 'true'
+    # Publish path: this run created a release (the release PR was merged).
+    # Manual path: workflow_dispatch with a tag input re-builds that tag.
+    # Runs in the same workflow on purpose: tags and releases created with
+    # GITHUB_TOKEN do not trigger other workflows.
+    if: needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+
+      - name: Read existing release notes (manual re-build)
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+        id: notes
+        env:
+          TAG: ${{ inputs.tag }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data } = await github.rest.repos.getReleaseByTag({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag: process.env.TAG,
+            });
+            core.setOutput('body', data.body || '');
+
+      - name: Check signing secret
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY is missing or empty. Add it under Settings -> Secrets and variables -> Actions: name TAURI_SIGNING_PRIVATE_KEY, value = the full content of ~/.tauri/valoradar.key (one long line). If a TAURI_SIGNING_PRIVATE_KEY_PASSWORD secret exists, delete it (this key has no password)."
+            exit 1
+          fi
+          echo "Signing key present (${#KEY} chars)."
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -106,12 +109,12 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ needs.release-please.outputs.tag_name }}
-          # tauri-action updates the existing release release-please just
-          # created; passing the same notes back keeps that update idempotent
-          # instead of clobbering them, and gives the release a readable name.
-          releaseName: 'Valoradar ${{ needs.release-please.outputs.tag_name }}'
-          releaseBody: ${{ needs.release-please.outputs.body }}
+          tagName: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          # tauri-action updates the existing release; passing the same notes
+          # back keeps that update idempotent instead of clobbering them, and
+          # gives the release a readable name.
+          releaseName: 'Valoradar ${{ inputs.tag || needs.release-please.outputs.tag_name }}'
+          releaseBody: ${{ steps.notes.outputs.body || needs.release-please.outputs.body }}
           # Only NSIS is built; say so explicitly so a future WiX target can
           # never silently become the updater's choice.
           updaterJsonPreferNsis: true
