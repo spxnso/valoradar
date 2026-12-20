@@ -1,8 +1,10 @@
-//! Own-profile refresh: rank, RR history and recent match history.
+//! Own-profile refresh: rank, RR history and the whole match history.
 //!
 //! Runs on startup, after a match ends and whenever the user hits "refresh" in
-//! the dashboard - never on a timer. Costs 2 + 1 + N requests, and the frontend
-//! only asks for it when its window is visible.
+//! the dashboard - never on a timer. Costs 2 + 1 + one history page per 20
+//! matches + one detail request per match not yet in the on-disk store (the
+//! store answers for everything seen before), and the frontend only asks for
+//! it when its window is visible.
 
 use std::sync::Arc;
 
@@ -17,20 +19,20 @@ use crate::stats::{self, MatchDetail, RrPoint};
 use crate::util::json_path;
 use crate::util::unix_now;
 
-/// Matches shown in the dashboard history. Details are read through the
-/// on-disk match store, so a refresh only pays for matches played since the
-/// last one; the first refresh after this grew pays once per older match.
-///
-/// Riot refuses `endIndex` above 20 on this endpoint (HTTP 400, verified
-/// 2026-12-19: 10 and 20 answer, 30 does not) — do not raise this past 20
-/// without re-probing (`cargo run --example historyprobe`).
-const HISTORY_LEN: usize = 20;
-/// Page size the history request falls back to when the wide one is refused,
-/// so a future Riot cap change degrades to fewer rows instead of none.
-const HISTORY_FALLBACK_LEN: usize = 10;
+/// Match-history page size. Riot refuses wider windows on this endpoint
+/// (HTTP 400, verified 2026-12-19 with `cargo run --example historyprobe`:
+/// 10 and 20 answer, 30 does not) — older matches are reached by paging.
+const HISTORY_PAGE: usize = 20;
+/// Page size the walk restarts at when the wide page is refused, so a future
+/// Riot cap change degrades to more requests instead of no history.
+const HISTORY_PAGE_FALLBACK: usize = 10;
+/// Most pages a refresh walks (1000 matches at page 20): a safety bound so an
+/// enormous history cannot stall a refresh, not a target.
+const HISTORY_MAX_PAGES: usize = 50;
 /// RR points shown in the graph and matched against history rows for the
-/// per-match RR delta; kept at the history length so ranked rows do not dash.
-const RR_HISTORY_LEN: usize = 20;
+/// per-match RR delta. The endpoint tolerates size=100 (verified with
+/// historyprobe), which covers a whole act of ranked games.
+const RR_HISTORY_LEN: usize = 100;
 /// Matches aggregated into K/D and win rate.
 const RECENT_LEN: usize = 5;
 
@@ -95,19 +97,63 @@ fn build_auth(shared: &Arc<Shared>) -> Result<Credentials> {
     })
 }
 
-/// One match-history page: the id list Riot returns for `count` rows.
+/// The whole match history, newest first, walked one page at a time so the
+/// dashboard filters see every match rather than the newest page. If the
+/// wide page is refused, the walk restarts once at the fallback page size.
 async fn fetch_history(
     shared: &Arc<Shared>,
     region: &str,
     puuid: &str,
     auth: &RiotAuth,
-    count: usize,
+) -> Vec<(String, i64)> {
+    match walk_history(shared, region, puuid, auth, HISTORY_PAGE).await {
+        Ok(ids) => ids,
+        Err(err) => {
+            eprintln!("valoradar: match history unavailable at page {HISTORY_PAGE}: {err}");
+            match walk_history(shared, region, puuid, auth, HISTORY_PAGE_FALLBACK).await {
+                Ok(ids) => ids,
+                Err(err) => {
+                    eprintln!("valoradar: match history unavailable: {err}");
+                    Vec::new()
+                }
+            }
+        }
+    }
+}
+
+/// One full walk at a fixed page size. A mid-walk failure keeps the pages
+/// collected so far; only a first-page failure is an error, which is what
+/// triggers the fallback restart above.
+async fn walk_history(
+    shared: &Arc<Shared>,
+    region: &str,
+    puuid: &str,
+    auth: &RiotAuth,
+    page_size: usize,
 ) -> Result<Vec<(String, i64)>> {
-    let value = shared
-        .http
-        .pd_get::<Value>(region, &endpoints::path::match_history(puuid, count), auth)
-        .await?;
-    Ok(stats::parse_match_history(&value))
+    let mut ids = Vec::new();
+    for page in 0..HISTORY_MAX_PAGES {
+        let start = page * page_size;
+        let path = endpoints::path::match_history_page(puuid, start, start + page_size);
+        let value = match shared.http.pd_get::<Value>(region, &path, auth).await {
+            Ok(value) => value,
+            Err(err) => {
+                if page == 0 {
+                    return Err(err);
+                }
+                eprintln!("valoradar: match history page {page} failed: {err}");
+                break;
+            }
+        };
+        let page_ids = stats::parse_match_history(&value);
+        let count = page_ids.len();
+        ids.extend(page_ids);
+        // A partial page is the end of the account's history.
+        if count < page_size {
+            break;
+        }
+    }
+    Ok(ids)
 }
 
 async fn refresh_inner(shared: &Arc<Shared>) -> Result<()> {
@@ -145,29 +191,13 @@ async fn refresh_inner(shared: &Arc<Shared>) -> Result<()> {
         }
     };
 
-    // Riot caps endIndex on this endpoint; when the wide request is refused,
-    // retry once at the long-known page size before giving up on history.
-    let ids = match fetch_history(shared, &region, &puuid, &auth, HISTORY_LEN).await {
-        Ok(ids) => ids,
-        Err(err) => {
-            eprintln!("valoradar: match history unavailable at {HISTORY_LEN}: {err}");
-            match fetch_history(shared, &region, &puuid, &auth, HISTORY_FALLBACK_LEN).await {
-                Ok(ids) => ids,
-                Err(err) => {
-                    eprintln!("valoradar: match history unavailable: {err}");
-                    Vec::new()
-                }
-            }
-        }
-    };
+    // The whole history, paged — the dashboard filters run over every match.
+    let ids = fetch_history(shared, &region, &puuid, &auth).await;
 
     // Incremental: the match store answers for anything already seen, so a
-    // refresh only pays for the matches played since the last one.
-    let wanted: Vec<String> = ids
-        .iter()
-        .take(HISTORY_LEN)
-        .map(|(match_id, _)| match_id.clone())
-        .collect();
+    // refresh only pays for the matches played since the last one. The walk
+    // above already bounds the list.
+    let wanted: Vec<String> = ids.iter().map(|(match_id, _)| match_id.clone()).collect();
     let records = crate::matches::load_many(shared, &wanted).await;
     let details: Vec<MatchDetail> = records
         .iter()

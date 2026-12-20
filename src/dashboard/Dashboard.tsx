@@ -47,6 +47,9 @@ import { UpdateDialog, type UpdateControls } from "./updates";
 
 type Tab = "overview" | "matches" | "live" | "store" | "settings";
 
+/** Rows rendered before the "show all" button appears on long histories. */
+const MATCH_RENDER_CAP = 100;
+
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "matches", label: "Matches" },
@@ -313,6 +316,12 @@ export function Dashboard() {
     () => filterMatches(profile.matches, matchFilter, gameData),
     [profile.matches, matchFilter, gameData],
   );
+  // Long histories render in slices so the tab stays snappy; the summary and
+  // the filters always see the full set.
+  const [showAllMatches, setShowAllMatches] = useState(false);
+  const visibleMatches = showAllMatches
+    ? filteredMatches
+    : filteredMatches.slice(0, MATCH_RENDER_CAP);
   // `openEntry` is what the directory rows fall back to when a search result has
   // no Riot ID; retained so a row always opens *something*.
   void openEntry;
@@ -548,10 +557,22 @@ export function Dashboard() {
                     detail="Reset the filters to see the loaded history again."
                   />
                 ) : (
-                  <MatchTable
-                    matches={filteredMatches}
-                    onOpen={(matchId) => openMatch(matchId)}
-                  />
+                  <>
+                    <MatchTable
+                      matches={visibleMatches}
+                      onOpen={(matchId) => openMatch(matchId)}
+                    />
+                    {filteredMatches.length > MATCH_RENDER_CAP ? (
+                      <button
+                        className="link matches__more"
+                        onClick={() => setShowAllMatches((value) => !value)}
+                      >
+                        {showAllMatches
+                          ? "Show less"
+                          : `Show all ${filteredMatches.length} matches`}
+                      </button>
+                    ) : null}
+                  </>
                 )}
               </section>
               <div className="matches__side">

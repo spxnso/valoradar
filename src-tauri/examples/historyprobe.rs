@@ -117,8 +117,48 @@ async fn main() {
         }
     }
 
-    // Control for the RR history length change (20 -> 30).
-    for size in [20usize, 30] {
+    // Paging: can older matches be reached with startIndex windows?
+    for (start, end) in [(20usize, 40usize), (40, 60), (0, 100)] {
+        let path = endpoints::path::match_history_page(puuid, start, end);
+        match http.pd_get::<Value>(region, &path, &riot).await {
+            Ok(value) => {
+                let ids = valoradar_lib::stats::parse_match_history(&value);
+                println!("history page {start}..{end}: OK ({} ids)", ids.len());
+            }
+            Err(err) => println!(
+                "history page {start}..{end}: FAIL kind={} ({err})",
+                err.kind()
+            ),
+        }
+    }
+
+    // Walk the whole history in pages of 20 to count the account's matches
+    // (capped at 100 pages = 2000 matches; read-only GETs).
+    let mut total = 0usize;
+    for page in 0..100usize {
+        let path = endpoints::path::match_history_page(puuid, page * 20, page * 20 + 20);
+        match http.pd_get::<Value>(region, &path, &riot).await {
+            Ok(value) => {
+                let ids = valoradar_lib::stats::parse_match_history(&value);
+                if ids.is_empty() {
+                    println!("history walk: page {page} empty — total {total} matches");
+                    break;
+                }
+                total += ids.len();
+                if ids.len() < 20 {
+                    println!("history walk: last partial page — total {total} matches");
+                    break;
+                }
+            }
+            Err(err) => {
+                println!("history walk: page {page} FAIL kind={} ({err})", err.kind());
+                break;
+            }
+        }
+    }
+
+    // Control for the RR history length: how large can size go?
+    for size in [20usize, 30, 100] {
         let path = endpoints::path::mmr_competitive_updates(puuid, size);
         match http.pd_get::<Value>(region, &path, &riot).await {
             Ok(value) => {

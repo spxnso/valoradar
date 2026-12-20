@@ -1385,3 +1385,39 @@ live click-through under CDP on the dev build confirms the avatar renders
 the stranger's card art.
 
 **Files.** `src-tauri/src/players.rs`, `WORKLOG.md`.
+
+## 2026-12-20 · Chunk 18 — The filters see the whole match history, not 20 rows
+
+**Request.** "Is it possible to have every single match, for the filtering
+system, and not only 20?"
+
+**Answer, verified live.** Yes. The 20 cap is on the request *window*, not the
+history depth: `historyprobe` (extended) showed `startIndex=20&endIndex=40`
+and `40..60` both answer 20 ids while `0..100` is refused (HTTP 400), and a
+page walk counted the account's full history (94 matches at the time).
+`competitiveupdates` tolerates `size=100`.
+
+**What changed.**
+- `endpoints::path::match_history_page(puuid, start, end)` (new;
+  `match_history` now delegates to it) + endpoint test.
+- `profile.rs`: the single history request became `walk_history` — pages of
+  20, newest first, until a partial/empty page, a mid-walk failure (keeps
+  what was collected), or the 50-page safety bound (1000 matches). A refused
+  first page restarts the walk once at page size 10, so a future Riot cap
+  change degrades instead of blanking. `RR_HISTORY_LEN` 20 → 100 so ranked
+  rows keep their RR deltas across the whole history.
+- Cost: one page request per 20 matches per refresh (5 for this account) +
+  one detail request per match not yet in the on-disk store — the store
+  already held ~94 files (1.2 MB), so the first full load is mostly cache
+  hits and steady state is unchanged.
+- Dashboard: long histories render in slices of 100 with a "Show all N
+  matches" toggle; the summary and the filters always see the full set.
+
+**Verification.** `cargo fmt --check`, `clippy -D warnings`, 208 tests,
+`pnpm build` green; the paging itself was verified live with historyprobe
+before implementing. The in-app result (row count, filters over the full
+set) is to be confirmed on the released build.
+
+**Files.** `src-tauri/src/profile.rs`, `src-tauri/src/endpoints.rs`,
+`src-tauri/examples/historyprobe.rs`, `src/dashboard/Dashboard.tsx`,
+`src/styles.css`, `WORKLOG.md`.

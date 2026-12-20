@@ -250,14 +250,21 @@ pub mod path {
 
     /// Last N match ids for a PUUID.
     ///
-    /// Riot refuses `endIndex` above 20 (HTTP 400; verified 2026-12-19 with
-    /// `cargo run --example historyprobe`: 10 and 20 answer, 30 does not), so
-    /// callers must keep `count` at or under 20 — `profile::HISTORY_LEN`
-    /// retries at a smaller page when the wide request is refused.
+    /// Riot refuses a window wider than 20 (HTTP 400; verified 2026-12-19
+    /// with `cargo run --example historyprobe`: 10 and 20 answer, 30 does
+    /// not), so callers must keep `count` at or under 20 — the own-profile
+    /// refresh pages through the whole history with [`match_history_page`].
     pub fn match_history(puuid: &str, count: usize) -> String {
+        match_history_page(puuid, 0, count)
+    }
+
+    /// One page of match ids: `startIndex..endIndex`, window at most 20.
+    /// Pages are newest-first, so paging walks back through the account's
+    /// whole history.
+    pub fn match_history_page(puuid: &str, start_index: usize, end_index: usize) -> String {
         // Riot serves match history under `/history/`; the older `/players/`
         // form answers 404 RESOURCE_NOT_FOUND.
-        format!("/match-history/v1/history/{puuid}?startIndex=0&endIndex={count}")
+        format!("/match-history/v1/history/{puuid}?startIndex={start_index}&endIndex={end_index}")
     }
 
     /// Full detail (K/D/A, HS%) for one match.
@@ -402,6 +409,10 @@ mod tests {
         assert_eq!(
             path::match_history("abc", 5),
             "/match-history/v1/history/abc?startIndex=0&endIndex=5"
+        );
+        assert_eq!(
+            path::match_history_page("abc", 20, 40),
+            "/match-history/v1/history/abc?startIndex=20&endIndex=40"
         );
         for p in [
             path::CHAT_SESSION,
