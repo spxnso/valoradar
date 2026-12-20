@@ -969,7 +969,8 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
   gap: var(--vr-dash-gap);
-  align-items: start;
+  /* Cards stretch to their row height (the default): paired cards share a
+     bottom edge instead of leaving ragged gaps under the shorter one. */
 }
 
 /* Explicit placement: chart and trends share the top band, the match list
@@ -984,7 +985,6 @@ body {
 .overview > .graph-card {
   grid-column: 1;
   grid-row: 2;
-  align-self: start;
 }
 
 .overview > .trends {
@@ -1010,7 +1010,6 @@ body {
 .overview > .recent {
   grid-column: 2;
   grid-row: 4;
-  align-self: start;
 }
 
 .overview > .card--wide {
