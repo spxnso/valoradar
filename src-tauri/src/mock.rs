@@ -460,6 +460,22 @@ pub fn publish_profile(shared: &Arc<Shared>) {
                 started_at: unix_now() - (index as i64 + 1) * 2_400,
                 rr_delta: *rr_delta,
                 rank_tier: if rr_delta.is_some() { tier } else { 0 },
+                // Fake per-match weapon kills on real uuids, so the weapon
+                // roll-up can follow the filters in mock runs too.
+                weapons: {
+                    let primary = [
+                        "9c82e19d-4575-0200-1a81-3eacf00cf872", // Vandal
+                        "ee8e8d15-496b-07ac-e5f6-8fae5d4c7b1a", // Phantom
+                        "e336c6b8-418d-9340-d77f-7a9e4cfe0702", // Sheriff
+                    ][index % 3];
+                    let mut weapons = std::collections::BTreeMap::new();
+                    weapons.insert(primary.to_string(), kills.saturating_sub(2));
+                    weapons.insert(
+                        "1baa85b4-4c70-1284-64bb-6481dfc3bb4e".to_string(), // Ghost
+                        2.min(kills),
+                    );
+                    weapons
+                },
             }
         })
         .collect();
@@ -864,6 +880,7 @@ pub fn player_profile(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile
                 rng.range(-24, -8)
             }),
             rank_tier: tier,
+            weapons: std::collections::BTreeMap::new(),
         });
     }
     // Aggregate the generated matches so the header numbers agree with the list.

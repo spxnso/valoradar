@@ -748,6 +748,8 @@ fn external_row(entry: &crate::henrik::StoredMatch, assets: &Assets) -> MatchRow
         started_at: entry.started_at,
         rr_delta: None,
         rank_tier: 0,
+        // The community API carries no per-kill weapon data.
+        weapons: std::collections::BTreeMap::new(),
     }
 }
 

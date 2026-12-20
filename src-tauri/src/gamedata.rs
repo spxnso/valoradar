@@ -151,10 +151,22 @@ pub struct GameData {
     pub agents: BTreeMap<String, Agent>,
     /// Map name and splash by any alias.
     pub maps: BTreeMap<String, MapRef>,
+    /// Weapon name and kill icon by uuid (and lowercased name).
+    pub weapons: BTreeMap<String, WeaponRef>,
     /// Tier ladder.
     pub tiers: Vec<Tier>,
     /// Mode registry, for labels and column sets.
     pub modes: Vec<ModeInfo>,
+}
+
+/// The subset of a weapon the UI draws.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WeaponRef {
+    /// Display name.
+    pub name: String,
+    /// Kill-feed icon URL.
+    pub icon: String,
 }
 
 /// The subset of a map the UI draws.
@@ -199,9 +211,22 @@ pub fn game_data(assets: &Assets) -> GameData {
         .iter()
         .map(|spec| spec.view(spec.queue))
         .collect();
+    let mut weapons = BTreeMap::new();
+    for (uuid, weapon) in &assets.weapons {
+        if weapon.name.is_empty() {
+            continue;
+        }
+        let entry = WeaponRef {
+            name: weapon.name.clone(),
+            icon: weapon.icon.clone(),
+        };
+        weapons.insert(uuid.to_ascii_lowercase(), entry.clone());
+        insert_key(&mut weapons, &key(&weapon.name), entry);
+    }
     GameData {
         agents,
         maps,
+        weapons,
         tiers: assets.tiers.clone(),
         modes,
     }

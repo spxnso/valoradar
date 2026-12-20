@@ -11,9 +11,9 @@
  */
 import { useSyncExternalStore } from "react";
 import { getGameData } from "./api";
-import type { AgentRef, GameData, MapRef, ModeInfo, Tier } from "./types";
+import type { AgentRef, GameData, MapRef, ModeInfo, Tier, WeaponRef } from "./types";
 
-const EMPTY: GameData = { agents: {}, maps: {}, tiers: [], modes: [] };
+const EMPTY: GameData = { agents: {}, maps: {}, weapons: {}, tiers: [], modes: [] };
 
 let data: GameData = EMPTY;
 let started = false;
@@ -95,6 +95,11 @@ export function agentOf(source: GameData, alias: string): AgentRef | null {
 /** Map by uuid, blueprint path or display name. */
 export function mapOf(source: GameData, alias: string): MapRef | null {
   return lookup(source.maps, alias);
+}
+
+/** Weapon by uuid or display name; defensive against older payloads. */
+export function weaponOf(source: GameData, alias: string): WeaponRef | null {
+  return lookup(source.weapons ?? {}, alias);
 }
 
 /** Tier from the ladder, or `null` when the ladder is not loaded yet. */

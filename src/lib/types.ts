@@ -107,6 +107,8 @@ export interface MatchRow {
   startedAt: number;
   rrDelta: number | null;
   rankTier: number;
+  /** Kills per weapon uuid in this match; empty for community-API rows. */
+  weapons: Record<string, number>;
 }
 
 export interface Profile {
@@ -285,6 +287,11 @@ export interface MapRef {
   splash: string;
 }
 
+export interface WeaponRef {
+  name: string;
+  icon: string;
+}
+
 /**
  * Static lookup handed over once at startup. Keys combine every alias Riot
  * uses (uuid, blueprint path, display name), so resolution is one map read.
@@ -292,6 +299,7 @@ export interface MapRef {
 export interface GameData {
   agents: Record<string, AgentRef>;
   maps: Record<string, MapRef>;
+  weapons: Record<string, WeaponRef>;
   tiers: Tier[];
   modes: ModeInfo[];
 }

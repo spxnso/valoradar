@@ -2,7 +2,7 @@ import { memo, useMemo } from "react";
 import { AgentIcon } from "../components/AgentIcon";
 import { RankBadge } from "../components/RankBadge";
 import { Sparkline } from "../components/Sparkline";
-import { mapArt, mapLabel, useGameData } from "../lib/gamedata";
+import { mapArt, mapLabel, useGameData, weaponOf } from "../lib/gamedata";
 import type { GameData } from "../lib/types";
 import {
   count,
@@ -640,7 +640,7 @@ export const AgentRoll = memo(function AgentRoll({
   matches,
   agents,
 }: SummaryProps & { agents?: AgentStat[] }) {
-  const rows = new Map<string, AgentRow>();
+  const rows = new Map<string, AgentRow & { hsRows: number }>();
   for (const match of matches) {
     const key = match.agent || "Unknown";
     const current = rows.get(key) ?? {
@@ -650,11 +650,16 @@ export const AgentRoll = memo(function AgentRoll({
       wins: 0,
       kd: 0,
       hs: 0,
+      hsRows: 0,
     };
     current.games += 1;
     current.wins += match.outcome === "win" ? 1 : 0;
     current.kd += match.kd;
-    current.hs += match.hsPct ?? 0;
+    // HS% averages over the rows that have shot data, never over dashes.
+    if (match.hsPct !== null) {
+      current.hs += match.hsPct;
+      current.hsRows += 1;
+    }
     if (!current.icon && match.agentIcon) current.icon = match.agentIcon;
     rows.set(key, current);
   }
@@ -674,7 +679,7 @@ export const AgentRoll = memo(function AgentRoll({
     : [...rows.values()].map((row) => ({
         ...row,
         kd: row.games > 0 ? row.kd / row.games : 0,
-        hs: row.games > 0 ? row.hs / row.games : 0,
+        hs: row.hsRows > 0 ? row.hs / row.hsRows : 0,
       }))
   )
     .sort((a, b) => b.games - a.games || a.agent.localeCompare(b.agent))
@@ -751,6 +756,36 @@ export function rollMaps(matches: MatchRow[], data?: GameData): MapStat[] {
       winRate: played > 0 ? (wins / played) * 100 : null,
     }))
     .sort((a, b) => b.matches - a.matches || a.name.localeCompare(b.name));
+}
+
+/**
+ * Per-weapon kill roll-up over the given rows, so the weapon card can follow
+ * the dashboard filters. Weapon ids resolve through `gamedata` like every
+ * other id; rows without weapon data (community API) simply contribute
+ * nothing. Mirrors the Rust roll-up: kills summed, share of all kills, sorted
+ * by kills.
+ */
+export function rollWeapons(matches: MatchRow[], data?: GameData): WeaponStat[] {
+  const totals = new Map<string, number>();
+  for (const match of matches) {
+    for (const [weaponId, kills] of Object.entries(match.weapons ?? {})) {
+      totals.set(weaponId, (totals.get(weaponId) ?? 0) + kills);
+    }
+  }
+  const all = [...totals.values()].reduce((sum, kills) => sum + kills, 0);
+  return [...totals.entries()]
+    .map(([weaponId, kills]) => {
+      const weapon = data ? weaponOf(data, weaponId) : null;
+      return {
+        weaponId,
+        name: weapon?.name ?? "",
+        icon: weapon?.icon ?? "",
+        kills,
+        share: all > 0 ? Math.round((kills / all) * 1000) / 10 : 0,
+      };
+    })
+    .filter((weapon) => weapon.name !== "")
+    .sort((a, b) => b.kills - a.kills || a.name.localeCompare(b.name));
 }
 
 /* ------------------------------------------------------------ live match */

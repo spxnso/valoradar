@@ -243,9 +243,17 @@ async fn refresh_inner(shared: &Arc<Shared>) -> Result<()> {
 
     let recent = stats::aggregate(&details, RECENT_LEN);
     shared.cache.put_recent(&puuid, recent.clone(), unix_now());
-    let rows: Vec<MatchRow> = details
+    let rows: Vec<MatchRow> = records
         .iter()
-        .map(|detail| to_row(detail, &assets, &rr_history))
+        .filter_map(|record| {
+            let detail = record.self_row.as_ref()?;
+            let mut row = to_row(detail, &assets, &rr_history);
+            // Per-match weapon kills ride along so the dashboard weapon
+            // roll-up can follow the filters; the store record is the only
+            // place they live.
+            row.weapons = record.weapons.clone();
+            Some(row)
+        })
         .collect();
     let mut graph = rr_history;
     graph.reverse();
@@ -320,6 +328,9 @@ fn to_row(detail: &MatchDetail, assets: &Assets, rr: &[RrPoint]) -> MatchRow {
         // An unranked match has no RR change; `None` renders as a dash.
         rr_delta: point.map(|point| point.delta),
         rank_tier: point.map_or(0, |point| point.tier),
+        // Filled by the caller from the match record; stranger pipelines
+        // leave it empty.
+        weapons: std::collections::BTreeMap::new(),
     }
 }
 

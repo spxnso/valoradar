@@ -213,6 +213,10 @@ pub struct MatchRow {
     pub rr_delta: Option<i64>,
     /// Tier after this match (0 when unknown).
     pub rank_tier: i64,
+    /// Kills per weapon uuid in this match (local pipeline only; empty for
+    /// community-API rows). Resolved through `gamedata` like every other id,
+    /// so the weapon roll-up can follow the dashboard filters.
+    pub weapons: std::collections::BTreeMap<String, u32>,
 }
 
 /// Own profile for the dashboard.

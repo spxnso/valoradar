@@ -33,6 +33,7 @@ import {
   type MatchFilter,
   RecentForm,
   rollMaps,
+  rollWeapons,
   RrGraph,
   StatusBanner,
   TrendTiles,
@@ -322,6 +323,16 @@ export function Dashboard() {
   const visibleMatches = showAllMatches
     ? filteredMatches
     : filteredMatches.slice(0, MATCH_RENDER_CAP);
+  // The side cards follow the filter too: rolled up from the same filtered
+  // rows, so every number on the tab agrees with the list below it.
+  const filteredMapRoll = useMemo(
+    () => rollMaps(filteredMatches, gameData),
+    [filteredMatches, gameData],
+  );
+  const filteredWeapons = useMemo(
+    () => rollWeapons(filteredMatches, gameData),
+    [filteredMatches, gameData],
+  );
   // `openEntry` is what the directory rows fall back to when a search result has
   // no Riot ID; retained so a row always opens *something*.
   void openEntry;
@@ -576,9 +587,9 @@ export function Dashboard() {
                 )}
               </section>
               <div className="matches__side">
-                <AgentRoll matches={profile.matches} agents={profile.agents} />
-                <MapRoll maps={mapRoll} title="Top maps" />
-                <WeaponRoll weapons={profile.weapons} />
+                <AgentRoll matches={filteredMatches} />
+                <MapRoll maps={filteredMapRoll} title="Top maps" />
+                <WeaponRoll weapons={filteredWeapons} />
               </div>
             </div>
           </div>
