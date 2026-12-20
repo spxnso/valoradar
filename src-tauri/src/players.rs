@@ -362,6 +362,20 @@ pub fn is_fresh(profile: &PlayerProfile, now: i64) -> bool {
     now.saturating_sub(profile.updated_at) < PROFILE_TTL_SECS
 }
 
+/// The requested player's card id from a raw match-details payload. The
+/// loadout endpoint only answers for the local player, so a stranger's card
+/// is read from their own match rows (`players[].subject`/`playerCard`).
+fn match_card(value: &Value, puuid: &str) -> Option<String> {
+    value
+        .get("players")?
+        .as_array()?
+        .iter()
+        .find(|player| player.get("subject").and_then(Value::as_str) == Some(puuid))
+        .and_then(|player| player.get("playerCard")?.as_str())
+        .filter(|card| !card.is_empty())
+        .map(str::to_owned)
+}
+
 /// Fetches a player profile from Riot (or returns a short-lived cached copy).
 pub async fn fetch(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile, String> {
     if puuid.is_empty() {
@@ -434,6 +448,7 @@ pub async fn fetch(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile, S
     };
 
     let mut details = Vec::with_capacity(MATCHES);
+    let mut card_id = String::new();
     for (match_id, _) in stats::parse_match_history(&history).iter().take(MATCHES) {
         match shared
             .http
@@ -441,6 +456,11 @@ pub async fn fetch(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile, S
             .await
         {
             Ok(value) => {
+                // A stranger's card rides in their own match rows; the newest
+                // match with a real one wins.
+                if card_id.is_empty() {
+                    card_id = match_card(&value, puuid).unwrap_or_default();
+                }
                 if let Some(detail) = stats::parse_match_details(&value, puuid) {
                     details.push(detail);
                 }
@@ -482,11 +502,17 @@ pub async fn fetch(shared: &Arc<Shared>, puuid: &str) -> Result<PlayerProfile, S
     profile.is_self = own_puuid == puuid;
     profile.region = region.clone();
     if profile.is_self {
-        // The card only exists for the local player in this pipeline (it comes
-        // from the loadout endpoint); a stranger's page shows the agent art.
+        // The local player's card comes from the loadout endpoint.
         let own = shared.profile();
         profile.card = own.card_small;
         profile.card_wide = own.card;
+    } else if !card_id.is_empty() {
+        // The loadout endpoint only answers for the local player, so a
+        // stranger's card is resolved from their own match rows; without one
+        // the hero keeps its letter fallback.
+        let card = assets.card(&card_id);
+        profile.card = card.small;
+        profile.card_wide = card.wide;
     }
     {
         let mut cache = crate::shared::write(&shared.player_profiles);
@@ -1018,5 +1044,35 @@ mod tests {
         assert_eq!(kd(0, 0), 0.0);
         assert_eq!(kd(12, 0), 12.0);
         assert_eq!(kd(12, 8), 1.5);
+    }
+
+    #[test]
+    fn match_card_reads_the_requested_player_only() {
+        let value = serde_json::json!({
+            "players": [
+                {"subject": "abc", "playerCard": "card-1"},
+                {"subject": "def", "playerCard": "card-2"}
+            ]
+        });
+        assert_eq!(match_card(&value, "def"), Some("card-2".to_string()));
+        assert_eq!(match_card(&value, "abc"), Some("card-1".to_string()));
+        // Unknown player, missing players array, wrong shape, empty card.
+        assert_eq!(match_card(&value, "zzz"), None);
+        assert_eq!(match_card(&serde_json::json!({}), "abc"), None);
+        assert_eq!(
+            match_card(&serde_json::json!({"players": "nope"}), "abc"),
+            None
+        );
+        assert_eq!(
+            match_card(
+                &serde_json::json!({"players": [{"subject": "abc", "playerCard": ""}]}),
+                "abc"
+            ),
+            None
+        );
+        assert_eq!(
+            match_card(&serde_json::json!({"players": [{"subject": "abc"}]}), "abc"),
+            None
+        );
     }
 }

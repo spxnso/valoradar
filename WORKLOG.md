@@ -1356,3 +1356,32 @@ the probe re-run confirms 20 answers and 30 refuses. Frontend untouched.
 
 **Files.** `src-tauri/src/profile.rs`, `src-tauri/src/endpoints.rs`,
 `src-tauri/examples/historyprobe.rs` (new), `AGENTS.md`, `WORKLOG.md`.
+
+## 2026-12-19 · Chunk 17 — Stranger profiles show their player card instead of a letter
+
+**Report.** Clicking a player from the Current match roster opened a profile
+whose avatar was the name-initial letter instead of the player's card art.
+
+**Diagnosis.** `players::fetch` (the by-puuid pipeline every roster click
+uses) only filled `profile.card`/`card_wide` for the local player — the
+loadout endpoint answers for nobody else — and the code comment claimed "a
+stranger's page shows the agent art", which the hero never implemented: an
+empty card renders the letter fallback. A CDP audit of a live stranger
+profile confirmed it (hero text began with the initial; every *image* on the
+page loaded, which is why image-only audits missed it).
+
+**Fix.** The raw match-details payload carries `playerCard` per player
+(`players[].subject`/`playerCard`, the same shape `matches.rs` already
+parses), and `players::fetch` already downloads the stranger's recent
+matches. New `match_card` helper extracts the requested player's card id
+from those payloads (newest match with a real one wins); for non-self
+profiles the card is resolved through `assets.card` into `card`/`card_wide`.
+Self keeps the loadout path. A stranger with no matches keeps the letter
+fallback. Unit test covers the extraction (right player only, missing
+array, wrong shape, empty card).
+
+**Verification.** `cargo fmt --check`, `clippy -D warnings`, 208 tests green;
+live click-through under CDP on the dev build confirms the avatar renders
+the stranger's card art.
+
+**Files.** `src-tauri/src/players.rs`, `WORKLOG.md`.
