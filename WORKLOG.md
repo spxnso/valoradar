@@ -1421,3 +1421,41 @@ set) is to be confirmed on the released build.
 **Files.** `src-tauri/src/profile.rs`, `src-tauri/src/endpoints.rs`,
 `src-tauri/examples/historyprobe.rs`, `src/dashboard/Dashboard.tsx`,
 `src/styles.css`, `WORKLOG.md`.
+
+## 2026-12-20 · Chunk 19 — Roll-ups follow the filters; overview cards aligned
+
+**Requests.** (1) "Update the top maps, weapons kills and agents based on the
+filter selected." (2) "Align the cards on the dashboard so it doesn't look
+messy" (screenshot of the overview tab with ragged card bottoms).
+
+**Filter-following roll-ups.** The matches-tab side cards were full-history
+aggregates while the summary and table filtered. They now derive from the same
+filtered rows:
+- `AgentRoll` takes its local pass (no Rust `agents` prop on that tab); its
+  HS% average now skips rows without shot data instead of counting dashes as
+  zero.
+- `MapRoll` gets `rollMaps(filteredMatches, gameData)`.
+- `WeaponRoll` gets a new `rollWeapons(filteredMatches, gameData)`. Weapons
+  were the hard part: `MatchRow` carried no weapon data, so per-match kills
+  (weapon uuid → kills) now ride from the stored `MatchRecord.weapons` onto
+  each row (`profile.rs` builds rows from records), weapon ids resolve through
+  `gamedata` like every other id (`GameData.weapons` added on both sides,
+  keyed by uuid + name), and the mock rows carry fake kills on real uuids.
+  Community-API rows keep empty weapons, as before.
+- The overview tab keeps the Rust full-history roll-ups (it is a digest, no
+  filters there); stranger pages are unchanged.
+
+**Alignment.** The overview grid used `align-items: start` plus `align-self`
+overrides, so each paired card kept its content height and the shorter one
+left a ragged gap. Cards now stretch to the row height (grid default), so the
+chart/trends, agents/maps and weapons/recent-form pairs share bottom edges.
+
+**Verification.** `cargo fmt --check`, `clippy -D warnings`, 208 tests,
+`pnpm build` (tsc) all green. Visual confirmation of the alignment and the
+filter-following cards is pending on the released build.
+
+**Files.** `src-tauri/src/gamedata.rs`, `src-tauri/src/shared.rs`,
+`src-tauri/src/profile.rs`, `src-tauri/src/mock.rs`,
+`src-tauri/src/players.rs`, `src/lib/types.ts`, `src/lib/gamedata.ts`,
+`src/dashboard/panels.tsx`, `src/dashboard/Dashboard.tsx`, `src/styles.css`,
+`WORKLOG.md`.
