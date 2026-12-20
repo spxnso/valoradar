@@ -1473,3 +1473,43 @@ they still aggregate usefully over that map's games). One conditional in
 **Verification.** `pnpm build` (tsc) green.
 
 **Files.** `src/dashboard/Dashboard.tsx`, `WORKLOG.md`.
+
+## 2026-12-20 · Chunk 21 — Release tooling: version from the repo root so frontend-only commits release
+
+**Incident.** The top-maps filter commit (frontend-only) never produced a
+release PR: release-please ran green on the push but opened nothing, and a
+retrigger commit changed nothing. Root cause, confirmed against the
+release-please source and the 0.5.0 changelog: the package was configured at
+path `src-tauri`, and `CommitSplit` attributes commits to a package by the
+files they touch — commits that touch only `src/` (frontend) were invisible
+to versioning. The 0.5.0 notes prove it: the styles.css-only alignment fix
+(2f8094e) was silently dropped while Rust-touching commits were listed.
+
+**Fix (verified against release-please source).**
+- Package moved to the repository root ("."): `manifest.ts` gives the root
+  path *all* commits (`path === ROOT_PROJECT_PATH ? commits : splitCommits[path]`).
+- Release type `rust` needs `Cargo.toml` at the package path, so the strategy
+  becomes `simple` with a new canonical root `VERSION` file (DefaultUpdater
+  writes the bare version string — verified in `updaters/default.ts`).
+- Version propagation via extra-files: `src-tauri/tauri.conf.json` (json,
+  `$.version` — same updater as before) and `src-tauri/Cargo.toml` (string
+  form → annotation-based Generic updater; the version line carries
+  `# x-release-please-version`, which replaces only the semver on annotated
+  lines and preserves formatting — the toml+jsonpath updater would reformat
+  the whole file and strip comments, verified in `updaters/generic-toml.ts`).
+- `.release-please-manifest.json` key migrated `src-tauri` → `.` (0.5.0).
+- Workflow outputs: the action emits unprefixed output names for the root
+  path (`setPathOutput` special-cases `.`), so the job mapping changed from
+  `src-tauri--release_created`/`src-tauri--tag_name` to
+  `release_created`/`tag_name` — without this the installer build would have
+  silently stopped running on releases.
+- `Cargo.lock` is no longer bumped by release-please; cargo refreshes it on
+  the next local build (documented in AGENTS.md).
+
+**Effect.** The pending top-maps feat (52c7f7f) and this ci commit are now
+visible to release-please; the next run should open the 0.6.0 PR with the
+feat in the notes.
+
+**Files.** `release-please-config.json`, `VERSION` (new),
+`.release-please-manifest.json`, `src-tauri/Cargo.toml`,
+`.github/workflows/release-please.yml`, `AGENTS.md`, `WORKLOG.md`.

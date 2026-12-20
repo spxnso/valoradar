@@ -1,14 +1,18 @@
 name: release
 
 # Versioning, changelog and releases are driven by release-please over
-# Conventional Commits (see release-please-config.json):
-#   push to main  -> release-please opens/updates the release PR (version bump
-#                     in Cargo.toml, Cargo.lock, tauri.conf.json + CHANGELOG.md)
+# Conventional Commits (see release-please-config.json). The package is the
+# repository root (".") so frontend-only commits release too; the version lives
+# in VERSION and propagates to src-tauri/tauri.conf.json and
+# src-tauri/Cargo.toml via extra-files:
+#   push to main  -> release-please opens/updates the release PR (VERSION,
+#                     tauri.conf.json, Cargo.toml + CHANGELOG.md)
 #   merge that PR -> release-please tags v<version> and publishes the GitHub
 #                     release with the changelog notes; the build job below
 #                     attaches the signed Windows installer, its .sig and the
 #                     updater's latest.json to that same release.
 # Commits that are not conventional (no type prefix) are ignored for versioning.
+# Cargo.lock is owned by cargo: it refreshes on the next local build.
 #
 # Manual re-build: Actions -> release -> Run workflow. With a tag input it
 # rebuilds that tag; with the field empty it rebuilds the latest release.
@@ -36,8 +40,10 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     outputs:
-      release_created: ${{ steps.rp.outputs['src-tauri--release_created'] }}
-      tag_name: ${{ steps.rp.outputs['src-tauri--tag_name'] }}
+      # Root package (".") emits unprefixed outputs; a path package would be
+      # '<path>--release_created'.
+      release_created: ${{ steps.rp.outputs['release_created'] }}
+      tag_name: ${{ steps.rp.outputs['tag_name'] }}
     steps:
       - uses: googleapis/release-please-action@v4
         id: rp

@@ -2,16 +2,18 @@
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "bump-minor-pre-major": true,
   "packages": {
-    "src-tauri": {
-      "release-type": "rust",
+    ".": {
+      "release-type": "simple",
+      "version-file": "VERSION",
       "include-component-in-tag": false,
       "changelog-path": "/CHANGELOG.md",
       "extra-files": [
         {
           "type": "json",
-          "path": "tauri.conf.json",
+          "path": "src-tauri/tauri.conf.json",
           "jsonpath": "$.version"
-        }
+        },
+        "src-tauri/Cargo.toml"
       ],
       "changelog-sections": [
         { "type": "feat", "section": "Features" },

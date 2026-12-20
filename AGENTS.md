@@ -73,7 +73,11 @@ pnpm tauri android build --apk -t aarch64   # APK, one ABI; needs ANDROID_HOME +
 # Releases are versioned by release-please over Conventional Commits (see
 # release-please-config.json): push conventional commits to main, merge the
 # release PR CI opens, and the same workflow tags v<version>, publishes the
-# release and attaches the signed NSIS installer + latest.json.
+# release and attaches the signed NSIS installer + latest.json. The package is
+# the repo root, so frontend-only commits release too; the version lives in
+# VERSION and propagates to src-tauri/tauri.conf.json + src-tauri/Cargo.toml
+# (annotated line) via extra-files. Cargo.lock refreshes on the next local
+# cargo build — commit it with your next change.
 # Local release builds need the signing key (createUpdaterArtifacts is on):
 TAURI_SIGNING_PRIVATE_KEY=~/.tauri/valoradar.key pnpm tauri build
 ```
@@ -213,7 +217,8 @@ alternative.
   `docs:`, `ci:`, `test:`, `chore:`, optional scope in parentheses).
   release-please derives the next version and `CHANGELOG.md` from them:
   `feat` bumps minor, `fix` patch, a `BREAKING CHANGE:` footer major. Never
-  hand-edit version fields or `CHANGELOG.md` — the release PR does it.
+  hand-edit version fields (`VERSION`, `tauri.conf.json`, `Cargo.toml`) or
+  `CHANGELOG.md` — the release PR does it.
 
 ## Repository map
 
