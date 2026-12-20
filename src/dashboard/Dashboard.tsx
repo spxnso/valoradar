@@ -588,7 +588,11 @@ export function Dashboard() {
               </section>
               <div className="matches__side">
                 <AgentRoll matches={filteredMatches} />
-                <MapRoll maps={filteredMapRoll} title="Top maps" />
+                {/* A single-map filter makes the maps roll-up redundant: it
+                    would list the one map you already picked. */}
+                {matchFilter.map === "all" ? (
+                  <MapRoll maps={filteredMapRoll} title="Top maps" />
+                ) : null}
                 <WeaponRoll weapons={filteredWeapons} />
               </div>
             </div>

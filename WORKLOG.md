@@ -1459,3 +1459,17 @@ filter-following cards is pending on the released build.
 `src-tauri/src/players.rs`, `src/lib/types.ts`, `src/lib/gamedata.ts`,
 `src/dashboard/panels.tsx`, `src/dashboard/Dashboard.tsx`, `src/styles.css`,
 `WORKLOG.md`.
+
+## 2026-12-20 · Chunk 20 — Top maps hides when a single map is filtered
+
+**Request.** In the filtering tab, drop the "Top maps" card when a single map
+is selected — it would only list the map already picked.
+
+**Change.** The matches-tab side column renders `MapRoll` only while the map
+facet is `all`; selecting one map hides the card (agents and weapons stay,
+they still aggregate usefully over that map's games). One conditional in
+`Dashboard.tsx`; overview tab untouched.
+
+**Verification.** `pnpm build` (tsc) green.
+
+**Files.** `src/dashboard/Dashboard.tsx`, `WORKLOG.md`.
